@@ -1,38 +1,30 @@
 {
   "framework": null,
-  "regions": [
-    "sin1"
+  "regions": ["sin1"],
+  "rewrites": [
+    { "source": "/login", "destination": "/app.html" },
+    { "source": "/home", "destination": "/home.html" },
+    { "source": "/", "has": [{ "type": "query", "key": "r" }], "destination": "/app.html" },
+    { "source": "/", "has": [{ "type": "query", "key": "s" }], "destination": "/app.html" },
+    { "source": "/", "has": [{ "type": "query", "key": "setup" }], "destination": "/app.html" },
+    { "source": "/", "has": [{ "type": "query", "key": "demo" }], "destination": "/app.html" },
+    { "source": "/", "has": [{ "type": "cookie", "key": "__Host-bounce-device" }], "destination": "/app.html" },
+    { "source": "/", "has": [{ "type": "cookie", "key": "__Host-bounce" }], "destination": "/app.html" },
+    { "source": "/", "destination": "/home.html" }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        {
-          "key": "X-Robots-Tag",
-          "value": "noindex, nofollow"
-        },
-        {
-          "key": "Referrer-Policy",
-          "value": "no-referrer"
-        },
-        {
-          "key": "X-Content-Type-Options",
-          "value": "nosniff"
-        },
-        {
-          "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-        }
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" }
       ]
     },
-    {
-      "source": "/api/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-store"
-        }
-      ]
-    }
+    { "source": "/(.+)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] },
+    { "source": "/", "has": [{ "type": "query", "key": "r" }], "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] },
+    { "source": "/", "has": [{ "type": "query", "key": "s" }], "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] },
+    { "source": "/", "has": [{ "type": "query", "key": "setup" }], "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] },
+    { "source": "/api/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-store" }] }
   ]
 }

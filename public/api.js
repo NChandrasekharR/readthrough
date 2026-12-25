@@ -14,6 +14,7 @@ export const live = {
   signOut: () => call('sign_out'),
   setupInfo: (code) => call('setup_info', { code }),
   finishSetup: (code, password) => call('finish_setup', { code, password }),
+  joinWaitlist: (email, writes, website) => call('join_waitlist', { email, writes, website }),
   listArticles: () => call('list_articles'),
   getArticle: (article) => call('get_article', { article }),
   createArticle: ({ title, standfirst, blocks, password }) => call('create_article', { title, standfirst, blocks, password }),

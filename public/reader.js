@@ -7,7 +7,7 @@ const TICK = 500, FLUSH = 8000;
 
 // Shares reading time between the paragraphs on screen, by how many of their words are visible.
 // Pauses when the tab is hidden, or when nobody has scrolled or touched for longer than the visible text could take.
-class Tracker {
+export class Tracker {
   constructor({ blocks, els, box, totals, send }) {
     Object.assign(this, { els, box, send, totals: { ...totals } });
     this.items = blocks.filter(isText).map((b) => ({ id: b.id, words: Math.max(1, wordsIn(b)) }));

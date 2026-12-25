@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bounce: find the paragraph where readers leave</title>
+<meta name="description" content="Send a draft to a few people you trust. Bounce shows you where each one stopped reading, while you can still fix it.">
+<link rel="canonical" href="https://bounce-six-inky.vercel.app/">
+<meta property="og:title" content="Find the paragraph where readers bounce">
+<meta property="og:description" content="Send a draft to a few people you trust. See where each one stopped reading, while you can still fix it.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bounce-six-inky.vercel.app/">
+<meta property="og:image" content="https://bounce-six-inky.vercel.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='20' fill='%23f47b30'/%3E%3Cpath d='M20 0v40M0 20h40M6 5c7 8 7 22 0 30M34 5c-7 8-7 22 0 30' fill='none' stroke='%23401c08' stroke-width='2.500'/%3E%3C/svg%3E">
+<link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/route.js"></script>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/home.css">
+</head>
+<body class="home">
+<header class="top">
+  <button class="brand" type="button" id="brand">Bounce</button>
+  <span class="grow"></span>
+  <button class="link muted" type="button" id="sound" hidden></button>
+  <a class="btn" href="/login">Log in</a>
+  <a class="btn primary" href="#waitlist">Join the waitlist</a>
+</header>
+
+<main class="page">
+  <section class="hero">
+    <h1 id="line">Find the paragraph where readers bounce.</h1>
+    <p class="sub">Send a draft to a few people you trust. Bounce shows you where each one stopped reading, while you can still fix it.</p>
+    <div class="row wrap">
+      <a class="btn primary" href="#waitlist">Join the waitlist</a>
+      <a class="btn" href="/?demo=1">Try the demo</a>
+    </div>
+  </section>
+
+  <section class="lines" id="lines">
+    <div class="line first">
+      <p class="muted"><span class="wide-only">This page is its own demo. The columns on the right are seven made-up readers. The last one is you.</span><span class="narrow-only">This page is its own demo. The bar on the left is you, reading it.</span></p>
+    </div>
+    <div class="line"><h2 data-id="s1">People are too nice</h2></div>
+    <div class="line"><p data-id="p1">Ask a friend about your draft and they’ll say they loved it. They won’t mention that they gave up at paragraph nine.</p></div>
+    <div class="line"><p data-id="p2">Analytics would tell you, but only once the piece is out and it’s too late to cut the slow bit.</p></div>
+    <div class="line"><h2 data-id="s2">How it works</h2></div>
+    <div class="line"><p data-id="p3"><b>1. Paste your draft.</b> Headings, links and lists come across from Google Docs or Word. Check how it looks on a phone before anyone else does.</p></div>
+    <div class="line"><p data-id="p4"><b>2. Send private links.</b> Each reader gets their own, and the draft opens with a password. They read it like any other article.</p></div>
+    <div class="line"><p data-id="p5"><b>3. Let them leave.</b> When they’ve had enough they press I’mma bounce, and say why if they feel like it. If they just wander off, Bounce works out where.</p></div>
+    <div class="line"><p data-id="p6"><b>4. Fix that part.</b> See every reader against every paragraph: read, skimmed or gone. Then change the draft and send version two.</p></div>
+    <div class="line"><h2 data-id="s3">What it won’t tell you</h2></div>
+    <div class="line"><p data-id="p7">Bounce knows what was on the screen. It doesn’t know where anyone’s eyes were.</p></div>
+    <div class="line"><p data-id="p8">Ten readers can show you where to look. They can’t give you a percentage worth quoting.</p></div>
+    <div class="line"><p data-id="p9">The password keeps strangers out. It can’t stop someone taking a screenshot, so send drafts to people you trust.</p></div>
+  </section>
+
+  <section class="yours" id="report" hidden>
+    <h2 id="verdict" tabindex="-1"></h2>
+    <p class="muted">This is the report a writer gets, for the page you’ve just read. The other seven readers are made up. Your reading stays in this tab and isn’t sent anywhere.</p>
+    <div id="results"></div>
+  </section>
+
+  <section class="join" id="waitlist">
+    <form id="join" novalidate>
+      <h2>Join the waitlist</h2>
+      <p class="muted">Bounce is open to a few writers while it’s being built. Leave your email and you’ll hear when there’s room.</p>
+      <label for="email">Email</label>
+      <input class="input" id="email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" required>
+      <label for="writes">What do you write? <span class="muted">(optional)</span></label>
+      <input class="input" id="writes" name="writes" maxlength="300" autocomplete="off">
+      <div class="trap" aria-hidden="true"><label for="website">Leave this empty</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
+      <p class="error" id="join-error" role="alert"></p>
+      <button class="btn primary" type="submit">Join the waitlist</button>
+      <p class="small muted">You’ll get one email, when there’s room. Reply to it and you’re off the list.</p>
+    </form>
+  </section>
+</main>
+
+<footer class="foot-home"><a href="/?demo=1">Try the demo</a><a href="/login">Log in</a></footer>
+<noscript><p class="page">The live demo and the waitlist need JavaScript.</p></noscript>
+<script type="module" src="/home.js"></script>
+</body>
+</html>

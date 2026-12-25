@@ -29,8 +29,10 @@ export function glubOn(ctx, at, pitch = 1, loud = 1) {
 }
 
 let ctx;
+export const sound = { on: true };
 // Browsers only allow sound after a tap, so this is only ever called from one.
 export function glub(pitch = 1, loud = 1, wait = 0) {
+  if (!sound.on) return;
   try {
     ctx ??= new (window.AudioContext || window.webkitAudioContext)();
     ctx.resume?.();

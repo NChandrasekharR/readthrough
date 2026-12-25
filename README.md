@@ -23,6 +23,8 @@ There's a basketball. It bounces. Tap it and it goes *glub*.
 
 Adding the first reader fixes that version's text, so the results always match what people read. Editing after that starts version 2, which needs new readers.
 
+**Everyone else** who opens the main address gets a landing page with a waitlist. It measures its own visitor with the same code real articles use, shows them where they bounced, and sends none of that anywhere. Signed-in writers go straight to their articles, and a device that has signed in before goes to the sign-in screen. Reader, report and setup links skip the landing page. It's always at `/home`.
+
 ## Reading the results
 
 - Sections come from the article's H1 and H2 headings. H3 only counts if there's nothing bigger. Without headings, the article is split into up to six roughly equal parts, shown by paragraph number and opening words. The headline ignores those cuts and looks for the paragraphs where people actually cluster.
@@ -39,13 +41,13 @@ npm install
 npm run demo
 ```
 
-Open http://localhost:8788/?demo. It runs on a made-up article with made-up readers and saves nothing. `?demo` works on a deployed site too.
+Open http://localhost:8788/?demo=1. It runs on a made-up article with made-up readers and saves nothing. `?demo=1` works on a deployed site too.
 
 ## Set it up
 
 The site is plain HTML, CSS and JavaScript with no build step. One server function on Vercel talks to a Postgres database on [Neon](https://neon.com). Both have free plans that are plenty for this.
 
-1. **Database.** Create a Neon project and run [`db/migrations/0001_bounce.sql`](db/migrations/0001_bounce.sql) in its SQL editor. Any Postgres 14 or newer works.
+1. **Database.** Create a Neon project and run the files in [`db/migrations`](db/migrations) in its SQL editor, in order. Any Postgres 14 or newer works.
 2. **Hosting.** Import this repo into Vercel. There's nothing to configure. The function runs in Singapore; to change that, edit `regions` in [`vercel.json`](vercel.json) to sit next to your database.
 3. **Connect them.** In Neon, open Integrations and add Vercel. That fills in `DATABASE_URL` for you. Redeploy once afterwards.
 4. **Add a writer.** Run this in Neon's SQL editor:
@@ -58,13 +60,18 @@ The site is plain HTML, CSS and JavaScript with no build step. One server functi
 
 **Forgotten password?** Run the same `app.invite` line again. The new link resets the password and signs out their other devices.
 
+**See the waitlist:** `select * from app.waitlist order by created_at;` in Neon. The site can add to it and has no way to read it back.
+
+**Your own address:** change `bounce-six-inky.vercel.app` in `public/home.html` to yours, so link previews and search engines point to the right place.
+
 **Remove a writer:** `delete from app.editors where username = 'username';` Their articles stay.
 
 ## Security
 
 - The browser never talks to the database. It can only call a fixed list of functions in [`api/rpc.js`](api/rpc.js), and writer functions check the sign-in inside the database every time.
-- Passwords are hashed with scrypt and a random salt. Sign-in lasts 30 days in a cookie that page scripts can't read, and only a hash of it is stored. Eight wrong passwords lock that username for 15 minutes.
+- Passwords are hashed with scrypt and a random salt. Sign-in lasts 30 days in a cookie that page scripts can't read, and only a hash of it is stored. Eight wrong passwords from one network address hold up that visitor for 15 minutes, not the writer, so a stranger guessing can't lock anyone out. A crowd guessing one username is stopped too, except on devices that writer has signed in on.
 - Reader and report links need the link plus the article password. Ten wrong passwords lock that link for 15 minutes. Nothing about the article, including its title, is sent before the password is right.
+- The waitlist takes up to 20 sign-ups an hour from one address and drops bots that fill in a hidden field. Network addresses are only kept as a keyed hash, for a day.
 - Hidden names and reader links are removed from shared reports on the server, not just out of sight on the page.
 - Article text is stored as data and drawn as text, so pasted markup can't run.
 - The article password is readable by writers on purpose, so they can share it. Don't reuse a personal one.
@@ -77,6 +84,8 @@ The site is plain HTML, CSS and JavaScript with no build step. One server functi
 
 ```
 public/          the site
+  home.html      the landing page, with home.css and home.js
+  app.html       everything else: writers, readers and reports
   app.js         writer's screens, sign-in and routing
   reader.js      password page, reading page, time tracking
   results.js     works out where each reader bounced, draws the results
@@ -88,7 +97,8 @@ api/rpc.js       the one server function
 lib/             database connection and sign-in
 editor/          source of the text editor, built with TipTap
 db/migrations/   the database
-test/            end-to-end test
+test/            end-to-end tests
+vercel.json      who gets the landing page and who goes straight to the app
 ```
 
 ## Change the editor

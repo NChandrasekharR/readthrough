@@ -1,8 +1,8 @@
 // The only way into the database: a fixed list of functions, each with typed arguments.
 import { query } from '../lib/db.js';
-import { finishSetup, readCookie, setupInfo, signIn, signOut } from '../lib/auth.js';
+import { deviceCookie, finishSetup, joinWaitlist, setupInfo, signIn, signOut, visitor } from '../lib/auth.js';
 
-const ACCOUNT = { sign_in: signIn, sign_out: signOut, setup_info: setupInfo, finish_setup: finishSetup };
+const ACCOUNT = { sign_in: signIn, sign_out: signOut, setup_info: setupInfo, finish_setup: finishSetup, join_waitlist: joinWaitlist };
 
 const READER = {
   open_article: { token: 'text', password: 'text', device: 'text' },
@@ -30,8 +30,8 @@ const WRITER = {
 };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-const reply = (status, body, cookie) => new Response(JSON.stringify(body ?? null), {
-  status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...(cookie && { 'set-cookie': cookie }) },
+const reply = (status, body, cookies = []) => new Response(JSON.stringify(body ?? null), {
+  status, headers: [['content-type', 'application/json'], ['cache-control', 'no-store'], ...cookies.map((c) => ['set-cookie', c])],
 });
 
 export async function POST(request) {
@@ -45,12 +45,13 @@ export async function POST(request) {
     ({ fn, args } = JSON.parse(raw));
   } catch { return reply(400, { message: 'bad_request' }); }
   args = args && typeof args === 'object' ? args : {};
-  const token = readCookie(request.headers.get('cookie'));
+  const from = visitor(request.headers), { token } = from;
+  if (fn === 'whoami' && !token) return reply(200, null); // most landing page visitors, answered without waking the database
 
   try {
     if (has(ACCOUNT, fn)) {
-      const { data, cookie } = await ACCOUNT[fn](args, token);
-      return reply(200, data, cookie);
+      const { data, cookies } = await ACCOUNT[fn](args, from);
+      return reply(200, data, cookies);
     }
     const writer = has(WRITER, fn), shape = writer ? WRITER[fn] : has(READER, fn) ? READER[fn] : null;
     if (!shape) return reply(404, { message: 'unknown' });
@@ -58,6 +59,7 @@ export async function POST(request) {
     const list = names.map((n, i) => `p_${n} => $${i + 1}::${shape[n]}`);
     if (writer) { list.unshift(`p_auth => $${names.length + 1}::text`); values.push(token); }
     const [row] = await query(`select app.${fn}(${list.join(', ')}) as v`, values);
+    if (fn === 'whoami' && row.v && !from.knows(row.v.username)) return reply(200, row.v, [deviceCookie(row.v.username)]);
     return reply(200, row.v === '' ? null : row.v);
   } catch (e) {
     if (e.status === 503) return reply(503, { message: 'not_ready' });

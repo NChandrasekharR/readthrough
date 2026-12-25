@@ -395,7 +395,7 @@ function accountPage({ title, lead, fields, action, submit, foot }) {
       try {
         const res = await submit(e.target);
         if (res?.error) err.textContent = said[res.error] || said.wrong_login;
-        else { history.replaceState(null, '', location.pathname); return boot(); }
+        else { history.replaceState(null, '', '/'); return boot(); }
       } catch (x) { err.textContent = x.message === 'not_ready' ? 'Bounce isn’t connected to its database yet.' : "Couldn't reach the server. Check your connection and try again."; }
       btn.disabled = false;
     },
@@ -410,13 +410,14 @@ function signInPage() {
     fields: [h('label', { for: 'user' }, 'Username'), h('input.input', { id: 'user', name: 'username', autocomplete: 'username', ...plain }),
       h('label', { for: 'pass' }, 'Password'), h('input.input', { id: 'pass', name: 'password', type: 'password', autocomplete: 'current-password', ...plain })],
     submit: (f) => api.signIn(f.username.value, f.password.value),
-    foot: h('a.small.muted', { href: '?demo' }, 'Just looking? Try the demo'),
+    // People who came from the landing page land on /login. A writer's own device skips it and never sees that link.
+    foot: location.pathname === '/login' ? h('a.small.muted', { href: '/home#waitlist' }, 'No login yet? Join the waitlist') : h('a.small.muted', { href: '/?demo=1' }, 'Just looking? Try the demo'),
   });
 }
 
 async function setupPage(code) {
   const who = await api.setupInfo(code);
-  if (who.error) return app.replaceChildren(h('main.gate.splash', {}, h('div', {}, bigBall(), h('h1', {}, 'This link is out of bounce'), h('p.muted', {}, 'It has been used already, or it’s more than a week old. Ask for a new one.'), h('a.btn', { href: location.pathname }, 'Go to sign in'))));
+  if (who.error) return app.replaceChildren(h('main.gate.splash', {}, h('div', {}, bigBall(), h('h1', {}, 'This link is out of bounce'), h('p.muted', {}, 'It has been used already, or it’s more than a week old. Ask for a new one.'), h('a.btn', { href: '/login' }, 'Go to sign in'))));
   accountPage({
     title: `Hello, ${who.username}`, lead: 'Choose a password and you’re in. This link only works once.', action: 'Save and sign in',
     fields: [h('label', { for: 'user' }, 'Username'), h('input.input', { id: 'user', name: 'username', autocomplete: 'username', readonly: true, value: who.username }),
@@ -435,6 +436,7 @@ async function boot() {
     if (!config.demo && query.get('setup')) return await setupPage(query.get('setup'));
     me = await api.whoami();
     if (!me) return signInPage();
+    if (!config.demo && location.pathname !== '/') history.replaceState(null, '', '/' + location.hash);
     draw(config.demo ? {} : fromUrl());
   } catch (e) { app.replaceChildren(h('main.gate', {}, problem(e, boot))); }
 }
