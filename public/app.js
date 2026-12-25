@@ -1,9 +1,9 @@
 import { config } from './config.js';
 import { live } from './api.js';
 import { demo } from './demo.js';
-import { h, copy, toast, plural } from './dom.js';
+import { h, copy, icon, toast, plural } from './dom.js';
 import { ball, bigBall, glub, hop } from './ball.js';
-import { readBlocks, readPaste, renderBlocks, wordsIn, isText } from './blocks.js';
+import { isHeading, isStrayHeading, newId, readPaste, renderBlocks, wordsIn } from './blocks.js';
 import { passwordScreen, articleScreen, articleHead } from './reader.js';
 import { analyse, resultsView, STATE } from './results.js';
 
@@ -90,10 +90,12 @@ const demoBar = (text, action, fn) => h('div.demobar', {}, h('span', {}, text), 
 
 /* ------------------------------------------------------------ editor shell */
 
-let me = null, leave = null, unsaved = () => false;
-const go = async (route) => {
-  try { await leave?.(); } catch { /* the save message already says so */ }
+let me = null, leave = null, saveNow = null, unsaved = () => false;
+// Saves first, then works out where to go: a new article only gets its address once it's saved.
+const go = async (to) => {
+  try { await leave?.(); } catch { toast('Your last change didn’t save.'); }
   leave = null;
+  const route = typeof to === 'function' ? to() : to;
   if (!config.demo) history.pushState(null, '', route.id ? `#/${route.id}/${route.tab || 'write'}` : location.pathname);
   draw(route);
 };
@@ -147,7 +149,7 @@ async function articlePage({ id, tab = 'write', version }) {
   const latest = v === article.versions[0];
   const words = v.blocks.reduce((n, b) => n + wordsIn(b), 0);
   const ready = words > 0;
-  const to = (t, ver = v.id) => go({ id: article.id || 'new', tab: t, version: ver });
+  const to = (t, ver) => go(() => ({ id: article.id || 'new', tab: t, version: ver || v.id }));
 
   const crumb = h('span', {}, v.title || 'Untitled');
   const tabs = h('nav.tabs', { 'aria-label': 'Article' }, [['write', 'Write'], ['preview', 'Preview'], ['readers', 'Readers'], ['results', 'Results']].map(([k, name]) =>
@@ -175,19 +177,30 @@ async function articlePage({ id, tab = 'write', version }) {
   page( h('div.empty', {}, h('h1', {}, 'No readers yet'), h('p.muted', {}, 'Add a few readers and send each one their link.'), h('button.btn.primary', { type: 'button', onclick: () => to('readers') }, 'Add readers')));
 }
 
-function writeTab({ article, v, page, crumb }) {
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+const keys = (k) => (MAC ? `⌘${k}` : `Ctrl+${k}`).replace('Shift+', MAC ? '⇧' : 'Shift+').replace('Alt+', MAC ? '⌥' : 'Alt+');
+const EDIT_ICONS = {
+  bullets: 'M6 4h7.500M6 8h7.500M6 12h7.500M2.500 4h.01M2.500 8h.01M2.500 12h.01', numbers: 'M7 4h6.500M7 8h6.500M7 12h6.500M2 3l1.200-.8V6M2 9.800c.3-.9 2-.9 2 .2 0 .8-2 1.500-2 2.500h2.200',
+  link: 'M6.500 9.500l3-3M7 4.500l1.200-1.200a2.700 2.700 0 0 1 3.800 3.800L10.800 8.300M9 11.500l-1.200 1.200A2.700 2.700 0 0 1 4 8.900l1.200-1.200', rule: 'M2 8h12',
+  undo: 'M5.500 3L2.500 6l3 3M2.500 6H10a3.500 3.500 0 0 1 0 7H6', redo: 'M10.500 3l3 3-3 3M13.500 6H6a3.500 3.500 0 0 0 0 7h4', clear: 'M4 3.500h8M8 3.500v5M3 13L13 3M6.500 12.500h3', quote: 'M3 4v8M6.500 5h7M6.500 8h7M6.500 11h4.500',
+};
+
+async function writeTab({ article, v, page, crumb }) {
+  const { createEditor } = await import('./vendor-editor.js');
   const status = h('span.small.muted', { role: 'status' }), count = h('span.small.muted');
   const title = h('textarea.t-title', { id: 'title', rows: 1, placeholder: 'Title', maxlength: 300, 'aria-label': 'Title', value: v.title });
   const stand = h('textarea.t-stand', { id: 'standfirst', rows: 1, placeholder: 'Standfirst (optional)', maxlength: 1000, 'aria-label': 'Standfirst', value: v.standfirst });
-  const body = h('div.prose.edit', { contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Article text',
-    'data-empty': 'Paste the article here. Headings, bold, italics, quotes and links come across from Google Docs.' }, renderBlocks(v.blocks));
+  const surface = h('div.surface', { 'data-empty': 'Write here, or paste from Google Docs or Word.' });
+  const note = h('div');
+  const say = (text, ...buttons) => note.replaceChildren(h('div.notice', { role: 'status' }, h('p', {}, text), h('div.row', {}, buttons)));
+  const hush = () => note.replaceChildren();
 
   const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
-  const read = () => ({ title: title.value.trim(), standfirst: stand.value.trim(), blocks: readBlocks(body).blocks });
+  const read = () => ({ title: title.value.trim(), standfirst: stand.value.trim(), blocks: ed.blocks() });
   const tally = () => {
-    const { blocks } = readBlocks(body), n = blocks.reduce((s, b) => s + wordsIn(b), 0), secs = blocks.filter((b) => !isText(b)).length;
-    count.textContent = n ? `${n.toLocaleString()} words, ${plural(secs, 'heading')}` : '';
-    body.classList.toggle('is-empty', !body.textContent.trim());
+    const blocks = ed.blocks(), n = blocks.reduce((s, b) => s + wordsIn(b), 0), heads = blocks.filter(isHeading).length;
+    count.textContent = n ? `${n.toLocaleString()} words, ${plural(heads, 'heading')}` : '';
+    surface.classList.toggle('is-empty', ed.isEmpty());
   };
   let timer, busy = null, dirty = false;
   const save = async () => {
@@ -210,59 +223,98 @@ function writeTab({ article, v, page, crumb }) {
         status.textContent = 'Saved';
       } catch (e) {
         dirty = true;
-        status.textContent = e.message === 'version_locked' ? 'Not saved: this version now has readers. Reload to start a new one.' : 'Not saved. Retrying…';
-        if (e.message !== 'version_locked') timer = setTimeout(save, 4000);
-        throw e;
+        status.textContent = e.message === 'version_locked' ? 'Not saved: this version now has readers. Reload to start a new one.' : e.message === 'signed_out' ? 'Not saved: you’ve been signed out. Sign in in another tab, then edit again.' : 'Not saved. Retrying…';
+        if (!['version_locked', 'signed_out'].includes(e.message)) timer = setTimeout(() => save().catch(() => {}), 4000);
       } finally { busy = null; }
     })();
-    await busy.catch(() => {});
+    await busy;
     if (dirty) throw new Error('unsaved');
   };
   const changed = () => { dirty = true; tally(); crumb.textContent = title.value.trim() || 'Untitled'; clearTimeout(timer); timer = setTimeout(() => save().catch(() => {}), 900); };
-  leave = save;
-  unsaved = () => (dirty || !!busy) && body.isConnected && !config.demo;
+
+  // What came in, and what was tidied on the way. Only speaks up when there's something to check.
+  const pasted = (res, wasEmpty) => {
+    if (!res.blocks.length && !res.title) { toast('There was no text to paste.'); return []; }
+    let { blocks } = res;
+    const lead = [];
+    if (res.title) { if (wasEmpty && !title.value.trim()) { title.value = res.title; grow(title); } else lead.push({ id: newId(), type: 'h1', runs: [{ t: res.title }] }); }
+    if (res.standfirst) { if (wasEmpty && !stand.value.trim()) { stand.value = res.standfirst; grow(stand); } else lead.push({ id: newId(), type: 'p', runs: [{ t: res.standfirst }] }); }
+    blocks = [...lead, ...blocks];
+    const bits = [];
+    if (res.plain && blocks.length > 1) bits.push('This arrived as plain text, so any bold, italics and links were already gone.');
+    if (res.strays) bits.push(`${plural(res.strays, 'long paragraph')} ${res.strays === 1 ? 'was' : 'were'} styled as ${res.strays === 1 ? 'a heading' : 'headings'}, so ${res.strays === 1 ? 'it’s' : 'they’re'} now body text.`);
+    if (res.guessed) bits.push(`${plural(res.guessed, 'short line')} looked like ${res.guessed === 1 ? 'a heading' : 'headings'} and ${res.guessed === 1 ? 'is' : 'are'} now H2.`);
+    if (res.images) bits.push(`${plural(res.images, 'image')} left out, because only text comes across.`);
+    if (bits.length) say(bits.join(' '), h('button.btn', { type: 'button', onclick: () => { ed.undo(); hush(); } }, 'Undo paste'), h('button.btn', { type: 'button', onclick: hush }, 'OK'));
+    else hush();
+    if (!blocks.length) changed();
+    return blocks;
+  };
+
+  const tools = [];
+  const ed = createEditor({ element: surface, blocks: v.blocks, label: 'Article text', parse: readPaste, onPaste: pasted, onChange: changed, onState: () => tools.forEach((t) => t.sync()) });
+
+  const tool = (face, name, act, on, can) => {
+    const el = h('button.tool', { type: 'button', title: name, 'aria-label': name.replace(/ \(.*/, ''), onmousedown: (e) => e.preventDefault(), onclick: act }, face);
+    tools.push({ sync: () => { if (on) el.setAttribute('aria-pressed', String(!!on())); if (can) el.disabled = !can(); } });
+    return el;
+  };
+  const pic = (k) => icon(EDIT_ICONS[k]);
+  const url = h('input.input', { id: 'link-url', type: 'text', inputmode: 'url', placeholder: 'https://', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Link address' });
+  const linkRow = h('form.linkrow', {
+    hidden: true, onkeydown: (e) => { if (e.key === 'Escape') { linkRow.hidden = true; ed.focus(); } },
+    onsubmit: (e) => {
+      e.preventDefault();
+      const typed = url.value.trim();
+      try {
+        const u = new URL(/^[a-z]+:/i.test(typed) ? typed : 'https://' + typed);
+        if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) throw 0;
+        ed.setLink(u.href);
+        linkRow.hidden = true;
+      } catch { toast('That doesn’t look like a web address.'); }
+    },
+  }, url, h('button.btn.primary', { type: 'submit' }, 'Apply'), h('button.btn', { type: 'button', onclick: () => { ed.setLink(null); linkRow.hidden = true; } }, 'Remove'));
+  const openLink = () => {
+    if (!linkRow.hidden) { linkRow.hidden = true; return; }
+    if (!ed.hasSelection() && !ed.linkHref()) return toast('Select the words to link first.');
+    url.value = ed.linkHref();
+    linkRow.hidden = false;
+    url.focus();
+  };
+  const gap = () => h('i.sep', { 'aria-hidden': 'true' });
+  const bar = h('div.tools', { role: 'toolbar', 'aria-label': 'Formatting' },
+    tool('Body', `Body text (${keys('Alt+0')})`, ed.body, () => ed.is('paragraph') && !ed.is('listItem') && !ed.is('blockquote')),
+    [1, 2, 3].map((n) => tool(`H${n}`, `Heading ${n} (${keys('Alt+' + n)})`, () => ed.heading(n), () => ed.is('heading', { level: n }))), gap(),
+    tool(h('b', {}, 'B'), `Bold (${keys('B')})`, ed.bold, () => ed.is('bold')), tool(h('i', {}, 'I'), `Italic (${keys('I')})`, ed.italic, () => ed.is('italic')),
+    tool(h('u', {}, 'U'), `Underline (${keys('U')})`, ed.underline, () => ed.is('underline')), tool(h('s', {}, 'S'), `Strikethrough (${keys('Shift+S')})`, ed.strike, () => ed.is('strike')),
+    tool(pic('link'), 'Link', openLink, () => ed.is('link')), gap(),
+    tool(pic('bullets'), `Bulleted list (${keys('Shift+8')})`, ed.bullets, () => ed.is('bulletList')), tool(pic('numbers'), `Numbered list (${keys('Shift+7')})`, ed.numbers, () => ed.is('orderedList')),
+    tool(pic('quote'), `Quote (${keys('Shift+B')})`, ed.quote, () => ed.is('blockquote')), tool(pic('rule'), 'Section break', ed.rule), tool(pic('clear'), 'Clear formatting', ed.clear), gap(),
+    tool(pic('undo'), `Undo (${keys('Z')})`, ed.undo, null, () => ed.can('undo')), tool(pic('redo'), `Redo (${keys('Shift+Z')})`, ed.redo, null, () => ed.can('redo')));
 
   for (const t of [title, stand]) {
     t.addEventListener('input', () => { t.value = t.value.replace(/\n/g, ' '); grow(t); changed(); });
-    t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); (t === title ? stand : body).focus(); } });
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (t === title) stand.focus(); else ed.focus(); } });
   }
-  body.addEventListener('input', changed);
-  body.addEventListener('paste', (e) => {
-    e.preventDefault();
-    const { blocks, images } = readPaste(e.clipboardData);
-    if (!blocks.length) return toast('There was no text to paste.');
-    const empty = !body.textContent.trim();
-    if (empty && !title.value.trim() && blocks.length > 1 && blocks[0].type === 'h') { title.value = blocks.shift().runs[0].t; grow(title); }
-    if (blocks.length === 1 && blocks[0].type === 'p' && !empty) document.execCommand('insertText', false, blocks[0].runs.map((r) => r.t).join(''));
-    else if (empty) body.replaceChildren(...renderBlocks(blocks));
-    else {
-      const box = h('div', {}, renderBlocks(blocks));
-      document.execCommand('insertHTML', false, box.innerHTML);
-    }
-    if (images) toast(`${plural(images, 'image')} left out. Only text comes across.`);
-    changed();
-  });
-  body.addEventListener('drop', (e) => e.preventDefault());
+  leave = async () => { try { await save(); } finally { saveNow = null; ed.destroy(); } };
+  saveNow = save;
+  unsaved = () => (dirty || !!busy) && surface.isConnected && !config.demo;
 
-  const cmd = (label, name, ...args) => h('button.tool', { type: 'button', title: name, 'aria-label': name, onmousedown: (e) => e.preventDefault(), onclick: () => { body.focus(); args[0](); changed(); } }, label);
-  const block = (tag) => () => {
-    const at = getSelection().anchorNode, inside = (at?.nodeType === 1 ? at : at?.parentElement)?.closest(tag);
-    document.execCommand('formatBlock', false, inside && body.contains(inside) ? 'p' : tag);
-  };
-  document.execCommand('defaultParagraphSeparator', false, 'p');
-  page(h('div.toolbar', {}, cmd('Heading', 'Heading', block('h2')), cmd('Quote', 'Quote', block('blockquote')),
-    cmd(h('b', {}, 'B'), 'Bold', () => document.execCommand('bold')), cmd(h('i', {}, 'I'), 'Italic', () => document.execCommand('italic')),
-    h('span.grow'), count, status),
-  h('div.editor', {}, title, stand, body),
-  h('div.foot', {}, article.id && h('button.link.danger', { type: 'button', onclick: (e) => confirmDelete(e.target, article) }, 'Delete article')));
+  page(h('div.toolbar', {}, bar, linkRow, note), h('div.row.counts', {}, count, h('span.grow'), status),
+    h('div.editor', {}, title, stand, surface),
+    h('div.foot', {}, article.id && h('button.link.danger', { type: 'button', onclick: (e) => confirmDelete(e.target, article) }, 'Delete article')));
   [title, stand].forEach(grow);
+  tools.forEach((t) => t.sync());
   tally();
-  if (!v.title && !v.blocks.length) body.focus();
+  const strays = v.blocks.filter(isStrayHeading).map((b) => b.id);
+  if (strays.length) say(`${plural(strays.length, 'long paragraph')} ${strays.length === 1 ? 'is set as a heading' : 'are set as headings'}. That usually happens when Google Docs text is pasted in, and it splits up the results in odd places.`,
+    h('button.btn.primary', { type: 'button', onclick: () => { ed.toBody(strays); hush(); toast('Fixed. Undo brings them back.'); } }, 'Make body text'), h('button.btn', { type: 'button', onclick: hush }, 'Leave as is'));
+  if (!v.title && !v.blocks.length) ed.focus();
 }
 
 function confirmDelete(btn, article) {
   btn.replaceWith(h('div.row.wrap', {}, h('span', {}, 'Delete the draft, every link and all results? This can’t be undone.'),
-    h('button.btn.red', { type: 'button', async onclick() { leave = null; try { await api.deleteArticle(article.id); go({}); toast('Article deleted'); } catch { toast('That didn’t delete. Try again.'); } } }, 'Delete'),
+    h('button.btn.red', { type: 'button', async onclick() { leave = saveNow = null; try { await api.deleteArticle(article.id); go({}); toast('Article deleted'); } catch { toast('That didn’t delete. Try again.'); } } }, 'Delete'),
     h('button.btn', { type: 'button', onclick: () => draw({ id: article.id, tab: 'write' }) }, 'Cancel')));
 }
 
@@ -388,5 +440,5 @@ async function boot() {
 }
 window.addEventListener('popstate', async () => { if (config.demo || /[?&][rs]=/.test(location.search)) return; try { await leave?.(); } catch { /* shown */ } leave = null; draw(fromUrl()); });
 window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) leave?.().catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow?.().catch(() => {}); });
 boot();

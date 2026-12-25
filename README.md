@@ -12,7 +12,7 @@ There's a basketball. It bounces. Tap it and it goes *glub*.
 
 | Tab | What it does |
 | --- | --- |
-| Write | Paste from Google Docs or Word. Headings, bold, italics, quotes, lists and links carry over; images don't. Saves as you type. |
+| Write | A proper editor: three heading levels, bold, italics, underline, strikethrough, links, lists, quotes, section breaks, undo. Paste from Google Docs or Word and it tidies up what comes in; images don't carry over. Saves as you type. |
 | Preview | The real reading page at phone or desktop size, including the password screen. Nothing is recorded. |
 | Readers | One password per article and a separate link per person. Links expire after 14 days and can be turned off. |
 | Results | How many are still reading at the end of each section, what people said, and a grid of every reader against every paragraph. **Share report** gives you a read-only link. |
@@ -25,7 +25,7 @@ Adding the first reader fixes that version's text, so the results always match w
 
 ## Reading the results
 
-- Sections come from the article's headings. Without headings, the article is split into up to six roughly equal parts, shown by paragraph number and opening words. The headline ignores those cuts and looks for the paragraphs where people actually cluster.
+- Sections come from the article's H1 and H2 headings. H3 only counts if there's nothing bigger. Without headings, the article is split into up to six roughly equal parts, shown by paragraph number and opening words. The headline ignores those cuts and looks for the paragraphs where people actually cluster.
 - **Read** means a paragraph got at least 40% of the time it takes at 240 words a minute. Anything quicker counts as **skimmed**.
 - Time is shared between the paragraphs on screen, by how many of their words are visible. It pauses when the tab is hidden, or when nobody has scrolled or touched for longer than the visible text could take to read.
 - **Bounced** means they pressed the button. **Slipped away** means they went quiet for an hour without saying so, and their position is accurate to about one screen.
@@ -86,9 +86,14 @@ public/          the site
   demo.js        the same calls, answered from made-up data
 api/rpc.js       the one server function
 lib/             database connection and sign-in
+editor/          source of the text editor, built with TipTap
 db/migrations/   the database
 test/            end-to-end test
 ```
+
+## Change the editor
+
+The text editor is the one part with a build step. After editing `editor/editor.js` or `public/blocks.js`, run `npm run editor` and commit the new `public/vendor-editor.js`.
 
 ## Test
 
@@ -102,4 +107,4 @@ This needs Postgres and Chrome installed. It starts a throwaway database and run
 
 ## Credits
 
-Set in [Geist](https://vercel.com/font), under the SIL Open Font License.
+Set in [Geist](https://vercel.com/font), under the SIL Open Font License. The editor is [TipTap](https://tiptap.dev), under the MIT licence.

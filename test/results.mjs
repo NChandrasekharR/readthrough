@@ -18,6 +18,10 @@ for (const n of [5, 7, 20, 41]) { // every paragraph lands in exactly one part, 
   assert.ok(sectionsOf(b).length <= 6);
 }
 assert.deepEqual(names([p(1), hd(1, 'The road up'), p(2), hd(2, 'Down again'), p(3)]), ['Opening', 'The road up', 'Down again']);
+// H3 only starts a section when there's nothing bigger
+const hx = (i, l, t) => ({ id: 'x' + i, type: 'h' + l, runs: [{ t }] });
+assert.deepEqual(names([hx(1, 1, 'One'), p(1), hx(2, 3, 'Small'), p(2), hx(3, 2, 'Two'), p(3)]), ['One', 'Two']);
+assert.deepEqual(names([hx(1, 3, 'A'), p(1), hx(2, 3, 'B'), p(2)]), ['A', 'B']);
 const plain = many(12), titled = [p(1), hd(1, 'The road up'), p(2), p(3)];
 assert.equal(headline(analyse({ blocks: plain }, ['p5', 'p6', 'p5', 'p1'].map(bounced))), '3 of 4 readers bounced between paragraphs 5 and 6');
 // a cluster that straddles two parts, or two titled sections, is still one cluster

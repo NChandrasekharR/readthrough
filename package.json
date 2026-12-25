@@ -9,9 +9,16 @@
   },
   "scripts": {
     "demo": "node test/server.mjs 8788",
+    "editor": "esbuild editor/editor.js --bundle --format=esm --minify --target=es2020 --legal-comments=none --outfile=public/vendor-editor.js",
     "test": "bash test/run.sh"
   },
   "dependencies": {
     "pg": "^8.0.0"
+  },
+  "devDependencies": {
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "esbuild": "^0.28.2"
   }
 }

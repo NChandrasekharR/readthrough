@@ -40,10 +40,11 @@ with sync_playwright() as p:
     pg.get_by_text('Saved').wait_for()
     st,arts=rpc('list_articles',{},W); aid=arts[0]['id']; art=rpc('get_article',{'p_article':aid},W)[1]; v=art['versions'][0]
     ok('title taken from first heading', v['title']=='The test piece', v['title'])
-    ok('block types', [b['type'] for b in v['blocks']]==['p','h','p','h','li','li','p','h','p','p'], [b['type'] for b in v['blocks']])
+    ok('block types', [b['type'] for b in v['blocks']]==['p','h2','p','h2','li','li','p','h2','p','p'], [b['type'] for b in v['blocks']])
     r0=v['blocks'][0]['runs']; ok('inline formatting', any(r.get('b') and r['t']=='bold' for r in r0) and any(r.get('i') and r['t']=='italic' for r in r0) and any(r.get('a')=='https://example.org/a' for r in r0), r0[:7])
     ok('script and javascript: links dropped','alert' not in json.dumps(v['blocks']) and 'javascript' not in json.dumps(v['blocks']))
     ids=[b['id'] for b in v['blocks']]
+    ok('no notice about long headings on a clean draft', pg.get_by_text('set as heading').count()==0)
     # edit: type at end of first paragraph, split it, save, ids kept
     pg.locator('.edit p').first.click(); pg.keyboard.press('Control+Home'); pg.keyboard.type('Zed '); pg.keyboard.press('End'); pg.keyboard.press('Enter'); pg.keyboard.type('new line')
     time.sleep(1.6)
@@ -88,6 +89,30 @@ with sync_playwright() as p:
     print('  headline:',pg.inner_text('.results h1'))
     pg.get_by_role('button',name='Write').click(); pg.get_by_role('button',name='Edit as version 2').click(); pg.wait_for_selector('.edit'); ok('version 2 editable', pg.locator('.version option').count()==2)
     ok('ids carry into version 2', [b['id'] for b in rpc('get_article',{'p_article':aid},W)[1]['versions'][0]['blocks']]==n)
+    # the editor itself
+    pg.wait_for_selector('.edit'); pg.locator('.edit > p').last.click(); pg.keyboard.press('Control+End'); pg.keyboard.press('Enter'); pg.keyboard.type('## Typed heading'); pg.keyboard.press('Enter'); pg.keyboard.type('Some words to mark up'); pg.keyboard.press('Shift+Home')
+    pg.get_by_role('button',name='Bold',exact=True).click(); pg.get_by_role('button',name='Link',exact=True).click(); pg.fill('#link-url','example.com/page'); pg.get_by_role('button',name='Apply').click(); time.sleep(.15); pg.keyboard.press('Enter')
+    pg.get_by_role('button',name='Numbered list').click(); pg.keyboard.type('one'); pg.keyboard.press('Enter'); pg.keyboard.press('Tab'); pg.keyboard.type('inner'); pg.keyboard.press('Enter'); pg.keyboard.press('Shift+Tab'); pg.keyboard.type('two'); pg.keyboard.press('Enter'); pg.keyboard.press('Enter')
+    pg.get_by_role('button',name='Quote',exact=True).click(); pg.keyboard.type('said someone'); pg.keyboard.press('Enter'); pg.keyboard.press('Enter'); pg.get_by_role('button',name='Heading 1').click(); pg.keyboard.type('Big one'); pg.keyboard.press('Enter'); pg.keyboard.type('line a'); pg.keyboard.press('Shift+Enter'); pg.keyboard.type('line b'); time.sleep(1.7)
+    vv=rpc('get_article',{'p_article':aid},W)[1]['versions'][0]['blocks']; tail=[(b['type'],b.get('ol',0),b.get('d',0),''.join(r['t'] for r in b['runs'])) for b in vv[-8:]]
+    ok('typing and toolbar', tail==[('h2',0,0,'Typed heading'),('p',0,0,'Some words to mark up'),('li',1,0,'one'),('li',1,1,'inner'),('li',1,0,'two'),('q',0,0,'said someone'),('h1',0,0,'Big one'),('p',0,0,'line a\nline b')], tail)
+    ok('bold and link', vv[-7]['runs']==[{'t':'Some words to mark up','b':1,'a':'https://example.com/page'}], vv[-7]); ok('every id is its own', len({b['id'] for b in vv})==len(vv))
+    n0=len(vv); pg.keyboard.press('Control+z'); pg.keyboard.press('Control+z'); time.sleep(.2); ok('undo works', 'line b' not in pg.inner_text('.edit')); pg.keyboard.press('Control+Shift+z'); pg.keyboard.press('Control+Shift+z')
+    # a draft saved by the first version, with whole paragraphs stuck as headings
+    L='This is a whole paragraph that Google Docs was calling a heading, which nobody had noticed, and it goes on for quite a while. '*3
+    old=[{'id':'o1','type':'h','runs':[{'t':'Real heading'}]},{'id':'o2','type':'p','runs':[{'t':L}]},{'id':'o3','type':'h','runs':[{'t':L}]},{'id':'o4','type':'h','runs':[{'t':L}]},{'id':'o5','type':'q','runs':[{'t':'Quoted'}]}]
+    oid=rpc('create_article',{'p_title':'Old draft','p_standfirst':'','p_blocks':old,'p_password':'neem-river-42'},W)[1]
+    pg.goto(B+'/#/'+oid+'/write'); pg.reload(); pg.get_by_text('2 long paragraphs are set as headings').wait_for(); time.sleep(1.2)
+    ok('opening an old draft changes nothing by itself', rpc('get_article',{'p_article':oid},W)[1]['versions'][0]['blocks']==old); pg.screenshot(path=os.path.join(SHOTS,'strays.png'))
+    pg.get_by_role('button',name='Make body text').click(); time.sleep(1.7); nb=rpc('get_article',{'p_article':oid},W)[1]['versions'][0]['blocks']
+    ok('one tap fixes them', [(b['id'],b['type']) for b in nb]==[('o1','h2'),('o2','p'),('o3','p'),('o4','p'),('o5','q')], [(b['id'],b['type']) for b in nb]); ok('words untouched', [''.join(r['t'] for r in b['runs']).strip() for b in nb]==[b['runs'][0]['t'].strip() for b in old])
+    # paste into a new article and leave straight away
+    pg.get_by_role('button',name='Bounce',exact=True).click(); pg.get_by_role('button',name='New article').click(); pg.wait_for_selector('.edit')
+    pg.evaluate("""h=>{const d=new DataTransfer();d.setData('text/html',h);d.setData('text/plain','x');document.querySelector('.edit').dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))}""",'<h1>Quick one</h1><h2>'+L+'</h2><p>'+L+'</p>')
+    pg.get_by_role('button',name='Preview',exact=True).click(); pg.wait_for_selector('.frame article'); ok('leaving right after a paste keeps the text', 'whole paragraph' in pg.inner_text('.frame article') and pg.locator('.frame .prose h2').count()==0)
+    for x in rpc('list_articles',{},W)[1]:
+        if x['id']!=aid: rpc('delete_article',{'p_article':x['id']},W)
+    pg.goto(B+'/#/'+aid+'/write'); pg.reload(); pg.wait_for_selector('.edit')
     pg.get_by_role('button',name='Delete article').click(); pg.get_by_role('button',name='Delete',exact=True).click(); pg.get_by_text('No articles yet').wait_for(); ok('delete', rpc('list_articles',{},W)[1]==[])
     pg.get_by_role('button',name='Sign out').click(); pg.get_by_label('Username').wait_for(); pg.screenshot(path=os.path.join(SHOTS,'signin.png')); ok('sign out ends that login', len(cx.cookies())==0 and rpc('whoami',{},ck['value'])[1] is None and rpc('whoami',{},W)[1] is not None)
     pg.fill('#user','writer'); pg.fill('#pass','nope nope nope'); pg.get_by_role('button',name='Sign in').click(); pg.get_by_text("don't match").wait_for(); pg.fill('#pass',PW); pg.get_by_role('button',name='Sign in').click(); pg.get_by_text('No articles yet').wait_for(); ok('sign in on the page',True)
