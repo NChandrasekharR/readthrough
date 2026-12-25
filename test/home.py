@@ -44,6 +44,9 @@ with sync_playwright() as p:
     c1,cs=rpc('sign_in',{'username':'deepa','password':PW}); old=cs[0]
     ok('a sign-in from before this change goes straight to the app', is_app('/',old)); x,cs2=rpc('whoami',{},cookie=old); ok('and the device is remembered from then on', x=={'username':'deepa'} and len(cs2)==1 and cs2[0].startswith('__Host-bounce-device=deepa.'))
     ok('a sign-in link from another site skips the landing page too', is_app('/',cs2[0]))
+    # if the server's shortcut ever failed, the landing page would hand a signed-in writer over by itself
+    q=br.new_context(); u=tab(q); u.goto(B+'/login'); u.fill('#user','deepa'); u.fill('#pass',PW); u.get_by_role('button',name='Sign in').click(); u.get_by_role('heading',name='Articles').wait_for()
+    u.route(B+'/',lambda r: r.fulfill(body=page('/')[0],content_type='text/html') if r.request.resource_type=='document' else r.continue_()); u.goto(B+'/'); u.get_by_role('heading',name='Articles').wait_for(); ok('without the shortcut she still ends up at her articles', u.url==B+'/'); q.close()
     # ---- a reader
     r=br.new_context(**p.devices['iPhone 13']); m=tab(r); m.goto(B+'/?r='+tok); m.fill('#pw',pw); m.get_by_role('button',name='Start reading').click(); m.wait_for_selector('.reading article'); ok('reader links work as before', 'Some words to read here' in m.inner_text('article'))
     # ---- a stranger
