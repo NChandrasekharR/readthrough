@@ -17,4 +17,4 @@ export SETUP="$(psql -h /tmp -p $PORT -U postgres -Atc "select app.invite('write
 node test/results.mjs
 node test/server.mjs $WEB & SERVER=$!
 sleep 1
-python3 test/e2e.py
+python3 "test/${SUITE:-e2e}.py"

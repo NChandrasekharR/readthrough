@@ -28,7 +28,7 @@ Adding the first reader fixes that version's text, so the results always match w
 - Sections come from the article's H1 and H2 headings. H3 only counts if there's nothing bigger. Without headings, the article is split into up to six roughly equal parts, shown by paragraph number and opening words. The headline ignores those cuts and looks for the paragraphs where people actually cluster.
 - **Read** means a paragraph got at least 40% of the time it takes at 240 words a minute. Anything quicker counts as **skimmed**.
 - Time is shared between the paragraphs on screen, by how many of their words are visible. It pauses when the tab is hidden, or when nobody has scrolled or touched for longer than the visible text could take to read.
-- **Bounced** means they pressed the button. **Slipped away** means they went quiet for an hour without saying so, and their position is accurate to about one screen.
+- **Bounced** means they pressed the button. **Slipped away** means they went quiet for an hour without saying so, and their position is worked out from the last paragraph that held their usual pace. In simulated reads that lands within one paragraph on a phone and two on a desktop.
 - The button is always visible, and it's fun to press, so it may nudge people to bounce. Trust *where* they bounce more than *how many* do.
 - Ten readers tell you where to look. They don't give you a percentage.
 
@@ -104,6 +104,8 @@ npm test
 ```
 
 This needs Postgres and Chrome installed. It starts a throwaway database and runs the real server function against it. Then it sets up a writer, pastes a draft, adds readers, reads on a phone-sized screen, bounces, comes back, finishes, shares the report, and checks what strangers can't do.
+
+`npm run test:accuracy` sends 43 simulated readers through real links with known behaviour (finishing, bouncing, vanishing, skimming, losing signal, leaving the phone on a table) and compares it with what the results say. It also checks that Preview records nothing and matches the page readers get.
 
 ## Credits
 

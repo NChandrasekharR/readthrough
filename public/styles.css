@@ -178,7 +178,8 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .seg button { height: 32px; padding: 0 12px; border-radius: 4px; color: var(--ink-2); }
 .seg [aria-pressed=true] { background: var(--none); color: var(--ink); }
 .frame { height: clamp(460px, calc(100dvh - 290px), 780px); margin: 0 auto; border: 1px solid var(--line); overflow: hidden; border-radius: 12px; }
-.frame.phone { width: 390px; border-radius: 28px; }
+.frame.phone { width: 392px; border-radius: 28px; }
+.frame.full { margin: 0 -16px; border-width: 1px 0; border-radius: 0; } /* edge to edge, so lines wrap as they do for readers */
 .frame .gate { min-height: 100%; }
 .frame.phone article, .frame.full article { padding-top: 48px; }
 

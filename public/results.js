@@ -4,28 +4,35 @@ import { sectionsOf, textOf, wordsIn, isText } from './blocks.js';
 
 export const WPM = 240, READ_SHARE = 0.4, SEEN_SHARE = 0.06, QUIET = 60 * 60 * 1000;
 
+// Where someone who left without saying so got to. The paragraphs just below them were on screen too and picked up
+// a little time, so the last one counts only if it got at least half the pace of the few before it.
+function lastRead(shares) {
+  const seen = shares.findLastIndex((s) => s >= SEEN_SHARE);
+  const before = shares.slice(Math.max(0, seen - 6), Math.max(1, seen - 1)).filter((s) => s >= SEEN_SHARE).sort((a, b) => a - b);
+  const pace = Math.min(before[before.length >> 1] || 0, 1.5); // capped, in case the phone was put down for a while
+  return Math.max(0, shares.findLastIndex((s, i) => i <= seen && s >= Math.max(SEEN_SHARE, pace / 2)));
+}
+
 export function analyse(version, readers, now = Date.now()) {
   const text = version.blocks.filter(isText);
   const index = new Map(text.map((b, i) => [b.id, i]));
   const sections = sectionsOf(version.blocks).map((s) => ({ ...s, from: index.get(s.blocks[0].id), to: index.get(s.blocks[s.blocks.length - 1].id) }));
   const people = readers.map((r) => {
     const stop = r.stops.filter((s) => !s.resumed).pop();
-    let levels = text.map((b) => {
-      const share = (r.times[b.id] || 0) / ((Math.max(1, wordsIn(b)) / WPM) * 60000);
-      return share >= READ_SHARE ? 2 : share >= SEEN_SHARE ? 1 : 0;
-    });
+    const shares = text.map((b) => (r.times[b.id] || 0) / ((Math.max(1, wordsIn(b)) / WPM) * 60000));
+    let levels = shares.map((s) => (s >= READ_SHARE ? 2 : s >= SEEN_SHARE ? 1 : 0));
     let state, end = null;
     if (!r.visits) state = 'unopened';
     else if (stop?.kind === 'finished') { state = 'finished'; end = text.length - 1; }
     else if (stop) {
       state = 'stopped';
-      end = index.get(stop.block) ?? levels.lastIndexOf(2);
-      levels = levels.map((l, i) => (i > end ? 0 : l)); // the reader's own word beats what was on screen
+      end = index.get(stop.block) ?? lastRead(shares); // the reader's own word beats what was on screen
     } else {
       state = now - new Date(r.last_seen_at) < QUIET ? 'reading' : 'left';
-      end = Math.max(levels.findLastIndex((l) => l > 0), 0); // the furthest paragraph they got to, skimmed or read
-      if (state === 'left' && levels[text.length - 1] === 2) state = 'finished';
+      end = lastRead(shares);
+      if (state === 'left' && levels[text.length - 1] === 2) { state = 'finished'; end = text.length - 1; }
     }
+    if (end !== null) levels = levels.map((l, i) => (i > end ? 0 : l));
     return { ...r, state, end, levels, comments: r.stops.filter((s) => s.comment) };
   });
   const settled = people.filter((p) => ['finished', 'stopped', 'left'].includes(p.state));
@@ -118,7 +125,7 @@ export function resultsView(version, readers) {
     h('div.key', {}, h('span', {}, h('i.l2'), 'Read'), h('span', {}, h('i.l1'), 'Skimmed'), h('span', {}, h('i.l0'), 'Not reached'),
       h('span', {}, h('i.l2.stop'), 'Bounced'), h('span', {}, h('i.l2.quiet'), 'Slipped away')),
     tip, grid,
-    h('p.small.muted.note', {}, `“Read” means at least ${READ_SHARE * 100}% of the time a paragraph takes at ${WPM} words a minute; anything quicker counts as skimmed. Time is shared between the paragraphs on screen, so positions for people who slipped away without saying are accurate to about one screen. With ${plural(cols.length, 'reader')}, treat this as a pointer to where to look, not a percentage.`));
+    h('p.small.muted.note', {}, `“Read” means at least ${READ_SHARE * 100}% of the time a paragraph takes at ${WPM} words a minute; anything quicker counts as skimmed. Time is shared between the paragraphs on screen, so where people slipped away without saying is right to within a paragraph or two. With ${plural(cols.length, 'reader')}, treat this as a pointer to where to look, not a percentage.`));
   return root;
 }
 
