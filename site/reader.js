@@ -56,10 +56,17 @@ class Tracker {
   stop() { clearInterval(this.timer); this.off.abort(); }
 }
 
-export function passwordScreen({ onOpen }) {
+const READER_WORDS = {
+  title: 'Read this article and tell us where you bounced from',
+  lead: 'Read it like you would any other. The second you’d wander off, wander off.',
+  action: 'Start reading',
+  note: 'The writer, and anyone they share the results with, sees how long you spend on each paragraph, where you bounce and any comment you leave. It’s a private draft, so please don’t share or copy it.',
+};
+
+export function passwordScreen({ onOpen, words = READER_WORDS }) {
   const err = h('p.error', { role: 'alert' });
   const input = h('input.input', { id: 'pw', type: 'text', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', required: true });
-  const btn = h('button.btn.primary.wide', { type: 'submit' }, 'Start reading');
+  const btn = h('button.btn.primary.wide', { type: 'submit' }, words.action);
   const said = {
     wrong_password: "That password doesn't match. Check it and try again.",
     locked: 'Too many wrong tries. This link opens again in 15 minutes.',
@@ -79,10 +86,10 @@ export function passwordScreen({ onOpen }) {
     },
   },
   bigBall(),
-  h('h1', {}, 'Read this article and tell us where you bounced from'),
-  h('p.muted', {}, 'Read it like you would any other. The second you’d wander off, wander off.'),
+  h('h1', {}, words.title),
+  h('p.muted', {}, words.lead),
   h('label', { for: 'pw' }, 'Password'), input, err, btn,
-  h('p.small.muted', {}, 'The writer sees how long you spend on each paragraph, where you bounce and any comment you leave. It’s a private draft, so please don’t share or copy it.')));
+  h('p.small.muted', {}, words.note)));
 }
 
 export function articleHead(a) {

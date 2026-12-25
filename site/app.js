@@ -43,6 +43,49 @@ async function readerPage(token, onExit) {
   app.replaceChildren(...(onExit ? [demoBar('This is what a reader sees when they open their link.', 'Back to the editor', onExit)] : []), gate);
   document.getElementById('pw')?.focus();
 }
+
+/* ------------------------------------------------------------ shared report */
+
+function reportPage(token, onExit) {
+  const bar = (text) => (onExit ? [demoBar(text, 'Back to the editor', onExit)] : []);
+  app.replaceChildren(...bar('This is what someone sees when they open the report link.'), passwordScreen({
+    words: { title: 'See where readers bounced', lead: 'Someone shared a reading report with you.', action: 'Open the report', note: 'The report includes text from a private draft, so please don’t pass it on.' },
+    onOpen: async (pw) => {
+      const r = await api.openReport(token, pw);
+      if (r.error) return r;
+      const b = ball(20);
+      app.replaceChildren(...bar('This is the shared report. It’s read-only.'),
+        h('header.top', {}, h('button.brand', { type: 'button', 'aria-label': 'Bounce the ball', onclick: () => { glub(1.2, 0.6); hop(b, 10); } }, b, 'Bounce'), h('span.crumb', {}, r.title || 'Untitled'),
+          r.number > 1 && h('span.muted.nowrap', {}, `Version ${r.number}`)),
+        h('main.page.report', {}, r.readers.length ? resultsView(r, r.readers) : h('div.empty', {}, h('h1', {}, 'No readers yet'), h('p.muted', {}, 'Check back once a few people have read it.'))));
+      scrollTo(0, 0);
+    },
+  }));
+  document.getElementById('pw')?.focus();
+}
+
+function sharePanel({ v, link, back }) {
+  const box = h('div.share');
+  const save = async (on, names) => {
+    try { link = await api.setReportLink(v.id, on, names); draw(true); return true; } catch { toast('That didn’t save. Try again.'); draw(true); }
+  };
+  const url = () => `${location.origin}${location.pathname}?s=${link.token}`;
+  const draw = (open) => {
+    if (!open || !link) {
+      return box.replaceChildren(h('button.btn', { type: 'button', async onclick(e) { e.currentTarget.disabled = true; if (await save(true, false)) toast('Report link ready'); } }, 'Share report'));
+    }
+    const names = h('input', { type: 'checkbox', id: 'names-on', checked: link.show_names, onchange: (e) => save(true, e.target.checked) });
+    box.replaceChildren(h('div.notice', {},
+      h('div.grow', {}, h('p', {}, 'Anyone with this link and the article password can see this report. It stays up to date, and they can’t change anything.'),
+        h('label.check', { for: 'names-on' }, names, 'Show readers’ names')),
+      h('div.row', {}, h('button.link.muted', { type: 'button', async onclick() { if (await save(false, false)) toast('Report link turned off'); } }, 'Turn off'),
+        config.demo ? h('button.btn.primary', { type: 'button', onclick: () => reportPage(link.token, back) }, 'Open as them')
+          : h('button.btn.primary', { type: 'button', onclick: () => copy(url(), 'Report link copied') }, 'Copy link'))));
+  };
+  draw(true);
+  return box;
+}
+
 const demoBar = (text, action, fn) => h('div.demobar', {}, h('span', {}, text), action && h('button.link', { type: 'button', onclick: fn }, action));
 
 /* ------------------------------------------------------------ editor shell */
@@ -125,7 +168,11 @@ async function articlePage({ id, tab = 'write', version }) {
   if (tab === 'preview') return previewTab({ v, page });
   const readers = await api.getResults(v.id);
   if (tab === 'readers') return readersTab({ article, v, readers, page, again: () => draw({ id: article.id, tab, version: v.id }) });
-  page(readers.length ? resultsView(v, readers) : h('div.empty', {}, h('h1', {}, 'No readers yet'), h('p.muted', {}, 'Add a few readers and send each one their link.'), h('button.btn.primary', { type: 'button', onclick: () => to('readers') }, 'Add readers')));
+  if (readers.length) {
+    const link = await api.getReportLink(v.id);
+    return page(sharePanel({ v, link, back: () => draw({ id: article.id, tab, version: v.id }) }), resultsView(v, readers));
+  }
+  page( h('div.empty', {}, h('h1', {}, 'No readers yet'), h('p.muted', {}, 'Add a few readers and send each one their link.'), h('button.btn.primary', { type: 'button', onclick: () => to('readers') }, 'Add readers')));
 }
 
 function writeTab({ article, v, page, crumb }) {
@@ -285,8 +332,9 @@ function signInPage(email) {
 }
 
 async function boot() {
-  const token = new URLSearchParams(location.search).get('r');
-  if (token && !config.demo) return readerPage(token);
+  const query = new URLSearchParams(location.search);
+  if (query.get('r') && !config.demo) return readerPage(query.get('r'));
+  if (query.get('s') && !config.demo) return reportPage(query.get('s'));
   try {
     const email = await api.session();
     if (!email) return signInPage();
@@ -296,7 +344,7 @@ async function boot() {
     draw(config.demo ? {} : fromUrl());
   } catch (e) { app.replaceChildren(h('main.gate', {}, problem(e, boot))); }
 }
-window.addEventListener('popstate', async () => { if (config.demo || new URLSearchParams(location.search).has('r')) return; try { await leave?.(); } catch { /* shown */ } leave = null; draw(fromUrl()); });
+window.addEventListener('popstate', async () => { if (config.demo || /[?&][rs]=/.test(location.search)) return; try { await leave?.(); } catch { /* shown */ } leave = null; draw(fromUrl()); });
 window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) leave?.().catch(() => {}); });
 boot();

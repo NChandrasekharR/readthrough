@@ -170,6 +170,16 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .reader-acts { display: flex; gap: 8px; align-items: center; }
 .list + .small { margin-top: 16px; }
 
+/* sharing the report */
+.share { display: flex; justify-content: flex-end; margin-bottom: 24px; }
+.share .notice { width: 100%; margin-bottom: 8px; }
+.notice .grow { flex: 1 1 300px; }
+.notice .grow p { max-width: 60ch; }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; margin: 0; font-weight: 400; cursor: pointer; }
+.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+.nowrap { white-space: nowrap; }
+.report { padding-top: 40px; }
+
 /* results */
 .results h1 { font-size: 32px; line-height: 1.15; max-width: 22em; margin-bottom: 8px; }
 .results h2 { margin: 48px 0 16px; }

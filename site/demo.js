@@ -58,6 +58,7 @@ const first = { id: uid('v'), number: 1, title: 'The last bus out of Vellamala',
 let articles = [{ id: uid('a'), password: 'neem-harbour-27', updated_at: ago(3000), versions: [first] }];
 let readers = [{ id: uid('r'), versionId: first.id, name: 'Oscar', token: 'demo', created_at: ago(2800), expires_at: ago(-60 * 24 * 12), revoked_at: null, visits: 0, last_seen_at: null, devices: [], times: {}, stops: [] }, ...readersOf(first.id)];
 
+const reports = new Map();
 const copy = (x) => JSON.parse(JSON.stringify(x));
 const version = (id) => articles.flatMap((a) => a.versions).find((v) => v.id === id);
 const byId = (id) => readers.find((r) => r.id === id);
@@ -99,6 +100,17 @@ export const demo = {
   setReaderActive: async (id, on) => { byId(id).revoked_at = on ? null : new Date().toISOString(); },
   deleteArticle: async (id) => { articles = articles.filter((a) => a.id !== id); },
   getResults: async (versionId) => copy(readers.filter((r) => r.versionId === versionId)),
+  getReportLink: async (id) => copy(reports.get(id) || null),
+  setReportLink: async (id, on, names) => {
+    if (on) reports.set(id, { token: id, show_names: !!names }); else reports.delete(id);
+    return copy(reports.get(id) || null);
+  },
+  openReport: async (id, password) => {
+    const v = version(id), a = articles.find((x) => x.versions.includes(v)), s = reports.get(id);
+    if (!s) return { error: 'link_closed' };
+    if (password.trim().toLowerCase() !== a.password.toLowerCase()) return { error: 'wrong_password' };
+    return copy({ ...v, readers: readers.filter((r) => r.versionId === id).map((r, i) => ({ ...r, id: i + 1, token: undefined, name: s.show_names ? r.name : `Reader ${i + 1}` })) });
+  },
   open: async (id, password, device) => {
     const r = byId(id), a = articles.find((x) => x.versions.some((v) => v.id === r.versionId));
     if (r.revoked_at) return { error: 'link_closed' };

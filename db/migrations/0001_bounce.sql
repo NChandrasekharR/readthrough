@@ -70,6 +70,16 @@ create table app.stops (
 );
 create index on app.stops (reader_id);
 
+-- A read-only link to one version's results. Names stay hidden unless the writer turns them on.
+create table app.reports (
+  version_id      uuid primary key references app.versions on delete cascade,
+  token           text not null unique default replace(gen_random_uuid()::text, '-', ''),
+  show_names      boolean not null default false,
+  created_at      timestamptz not null default now(),
+  failed_attempts int not null default 0,
+  locked_until    timestamptz
+);
+
 alter table app.editors    enable row level security;
 alter table app.articles   enable row level security;
 alter table app.versions   enable row level security;
@@ -77,6 +87,7 @@ alter table app.readers    enable row level security;
 alter table app.sessions   enable row level security;
 alter table app.block_time enable row level security;
 alter table app.stops      enable row level security;
+alter table app.reports    enable row level security;
 
 -- ---------------------------------------------------------------- editors
 
@@ -212,11 +223,9 @@ begin
   delete from app.articles where id = p_article;
 end $$;
 
-create function public.get_results(p_version uuid) returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
-begin
-  perform app.require_editor();
-  return coalesce((
+create function app.results(p_version uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce((
     select jsonb_agg(jsonb_build_object(
       'id', r.id, 'name', r.name, 'token', r.token, 'created_at', r.created_at,
       'expires_at', r.expires_at, 'revoked_at', r.revoked_at,
@@ -232,7 +241,35 @@ begin
                   'resumed', x.resumed_at is not null) order by x.id), '[]')
                 from app.stops x where x.reader_id = r.id)
     ) order by r.created_at, r.name)
-    from app.readers r where r.version_id = p_version), '[]'::jsonb);
+    from app.readers r where r.version_id = p_version), '[]'::jsonb)
+$$;
+
+create function public.get_results(p_version uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform app.require_editor();
+  return app.results(p_version);
+end $$;
+
+create function public.get_report_link(p_version uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform app.require_editor();
+  return (select jsonb_build_object('token', token, 'show_names', show_names) from app.reports where version_id = p_version);
+end $$;
+
+-- Turning a link off deletes it, so turning it on again always makes a new address.
+create function public.set_report_link(p_version uuid, p_on boolean, p_names boolean) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform app.require_editor();
+  if p_on then
+    insert into app.reports (version_id, show_names) values (p_version, coalesce(p_names, false))
+    on conflict (version_id) do update set show_names = excluded.show_names;
+  else
+    delete from app.reports where version_id = p_version;
+  end if;
+  return public.get_report_link(p_version);
 end $$;
 
 -- ---------------------------------------------------------------- readers
@@ -274,6 +311,32 @@ begin
   insert into app.sessions (reader_id, device)
   values (r.id, case when p_device = 'phone' then 'phone' else 'desktop' end) returning id into v_session;
   return app.article_payload(r.id, v_session);
+end $$;
+
+-- Someone the writer shared the report with. Reader links never leave the server, and neither do hidden names.
+create function public.open_report(p_token text, p_password text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s app.reports; v_password text;
+begin
+  select * into s from app.reports where token = p_token for update;
+  if s.version_id is null then return jsonb_build_object('error', 'link_closed'); end if;
+  if s.locked_until > now() then return jsonb_build_object('error', 'locked'); end if;
+  select a.password into v_password from app.versions v join app.articles a on a.id = v.article_id where v.id = s.version_id;
+  if lower(btrim(coalesce(p_password, ''))) is distinct from lower(v_password) then
+    update app.reports set
+      failed_attempts = case when failed_attempts >= 9 then 0 else failed_attempts + 1 end,
+      locked_until    = case when failed_attempts >= 9 then now() + interval '15 minutes' end
+    where version_id = s.version_id;
+    return jsonb_build_object('error', case when s.failed_attempts >= 9 then 'locked' else 'wrong_password' end);
+  end if;
+  update app.reports set failed_attempts = 0, locked_until = null where version_id = s.version_id;
+  return (
+    select jsonb_build_object('number', v.number, 'title', v.title, 'standfirst', v.standfirst, 'blocks', v.blocks, 'readers', (
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id', e.n, 'name', case when s.show_names then e.j ->> 'name' else 'Reader ' || e.n end,
+        'visits', e.j -> 'visits', 'last_seen_at', e.j -> 'last_seen_at', 'times', e.j -> 'times', 'stops', e.j -> 'stops') order by e.n), '[]')
+      from jsonb_array_elements(app.results(s.version_id)) with ordinality e(j, n)))
+    from app.versions v where v.id = s.version_id);
 end $$;
 
 create function app.live_reader(p_session uuid) returns uuid
@@ -337,11 +400,11 @@ begin
     select p.oid::regprocedure as sig, p.proname from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname in (
       'whoami','list_articles','get_article','create_article','save_version','new_version','set_password',
-      'add_readers','set_reader_active','delete_article','get_results',
-      'open_article','resume_article','record_reading','record_stop','undo_stop')
+      'add_readers','set_reader_active','delete_article','get_results','get_report_link','set_report_link',
+      'open_article','open_report','resume_article','record_reading','record_stop','undo_stop')
   loop
     execute format('revoke execute on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('open_article','resume_article','record_reading','record_stop','undo_stop') then
+    if f.proname in ('open_article','open_report','resume_article','record_reading','record_stop','undo_stop') then
       execute format('grant execute on function %s to anon, authenticated', f.sig);
     else
       execute format('grant execute on function %s to authenticated', f.sig);

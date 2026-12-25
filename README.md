@@ -17,9 +17,11 @@ There's a basketball. It bounces. Tap it and it goes *glub*.
 | Write | Paste from Google Docs or Word. Headings, bold, italics, quotes, lists and links carry over; images don't. Saves as you type. |
 | Preview | The real reading page at phone or desktop size, including the password screen. Nothing is recorded. |
 | Readers | One password per article and a separate link per person. Links expire after 14 days and can be turned off. |
-| Results | How many are still reading at the end of each section, what people said, and a grid of every reader against every paragraph. |
+| Results | How many are still reading at the end of each section, what people said, and a grid of every reader against every paragraph. **Share report** gives you a read-only link. |
 
-**The reader** opens a link, enters the password and reads. The password page tells them their reading time, bounce point and comments go to the writer. The bounce button asks them to confirm the paragraph first, so a curious tap doesn't count.
+**Whoever you share the report with** opens a link and enters the article password. They see live results for that one version and can't change anything. Readers show as Reader 1, Reader 2 and so on unless you choose to show names. The report includes the article's paragraphs, so treat the link like the draft itself.
+
+**The reader** opens a link, enters the password and reads. The password page tells them their reading time, bounce point and comments go to the writer and anyone they share the results with. The bounce button asks them to confirm the paragraph first, so a curious tap doesn't count.
 
 Adding the first reader fixes that version's text, so the results always match what people read. Editing after that starts version 2, which needs new readers.
 
@@ -64,6 +66,7 @@ The site is plain HTML, CSS and JavaScript with no build step. The code is curre
 - Tables sit in a schema the API doesn't expose. The browser can only call a fixed set of database functions.
 - Editor functions check two things on every call: the address is on the list, and the person signed in through Google.
 - Reader functions need a link token plus the password. Ten wrong passwords lock that link for 15 minutes. Nothing about the article, including its title, is sent before the password is right.
+- Report links work the same way as reader links. Hidden names and reader links are removed on the server, not just out of sight on the page.
 - Article text is stored as data and drawn as text, so pasted markup can't run.
 - The article password is readable by editors on purpose, so they can share it. Don't reuse a personal one.
 - A reader can still take a screenshot. No web page can prevent that.
