@@ -1,0 +1,302 @@
+import { config } from './config.js';
+import { live } from './api.js';
+import { demo } from './demo.js';
+import { h, copy, toast, plural } from './dom.js';
+import { ball, bigBall, glub, hop } from './ball.js';
+import { readBlocks, readPaste, renderBlocks, wordsIn, isText } from './blocks.js';
+import { passwordScreen, articleScreen, articleHead } from './reader.js';
+import { analyse, resultsView, STATE } from './results.js';
+
+const api = config.demo ? demo : live;
+const app = document.getElementById('app');
+const device = () => (matchMedia('(max-width: 700px), (pointer: coarse)').matches ? 'phone' : 'desktop');
+const store = {
+  get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+
+/* ------------------------------------------------------------ reader */
+
+async function readerPage(token, onExit) {
+  const key = 'reading:' + token;
+  let screen = null;
+  const show = (article) => {
+    store.set(key, article.session);
+    screen?.destroy?.();
+    screen = articleScreen({
+      article,
+      record: (totals, leaving) => api.recordReading(article.session, totals, leaving),
+      stop: (kind, block, note) => api.recordStop(article.session, kind, block, note),
+      undo: () => api.undoStop(article.session),
+    });
+    app.replaceChildren(...(onExit ? [demoBar('You’re reading as a test reader. Your time is being recorded.', 'Back to the editor', () => { screen.destroy(); onExit(); })] : []), screen);
+  };
+  const saved = !onExit && store.get(key);
+  if (saved) {
+    try {
+      const a = await api.resume(saved);
+      if (!a.error) return show(a);
+    } catch { /* fall through to the password */ }
+    store.set(key, null);
+  }
+  const gate = passwordScreen({ onOpen: async (pw) => { const a = await api.open(token, pw, device()); if (a.error) return a; scrollTo(0, 0); show(a); } });
+  app.replaceChildren(...(onExit ? [demoBar('This is what a reader sees when they open their link.', 'Back to the editor', onExit)] : []), gate);
+  document.getElementById('pw')?.focus();
+}
+const demoBar = (text, action, fn) => h('div.demobar', {}, h('span', {}, text), action && h('button.link', { type: 'button', onclick: fn }, action));
+
+/* ------------------------------------------------------------ editor shell */
+
+let me = null, leave = null, unsaved = () => false;
+const go = async (route) => {
+  try { await leave?.(); } catch { /* the save message already says so */ }
+  leave = null;
+  if (!config.demo) history.pushState(null, '', route.id ? `#/${route.id}/${route.tab || 'write'}` : location.pathname);
+  draw(route);
+};
+const fromUrl = () => { const [, id, tab] = location.hash.split('/'); return id ? { id, tab } : {}; };
+
+function shell(crumb, ...content) {
+  app.replaceChildren(...[
+    config.demo && demoBar('Demo with a sample article and made-up readers. Nothing is saved.'),
+    h('header.top', {}, h('button.brand', { type: 'button', async onclick(e) { glub(1.2, 0.6); hop(e.currentTarget.querySelector('.ball'), 10); await new Promise((ok) => setTimeout(ok, 260)); go({}); } }, ball(20), 'Bounce'), crumb && h('span.crumb', {}, crumb),
+      h('span.grow'), !config.demo && h('button.link.muted', { type: 'button', title: me?.email, async onclick() { await api.signOut(); boot(); } }, 'Sign out')),
+    h('main.page', {}, content)].filter(Boolean));
+}
+const problem = (e, again) => h('div.empty', {}, h('p', {}, e.message === 'signed_out' ? 'You’ve been signed out.' : 'That didn’t load. Check your connection and try again.'), h('button.btn', { type: 'button', onclick: again }, 'Try again'));
+
+async function draw(route) {
+  try { await (route.id ? articlePage(route) : listPage()); } catch (e) { shell(null, problem(e, () => (e.message === 'signed_out' ? boot() : draw(route)))); }
+}
+
+const when = (iso) => {
+  const d = new Date(iso), mins = (Date.now() - d) / 60000;
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${Math.round(mins)} min ago`;
+  if (mins < 60 * 20) return `${plural(Math.round(mins / 60), 'hour')} ago`;
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+};
+
+async function listPage() {
+  const list = await api.listArticles();
+  const add = h('button.btn.primary', { type: 'button', onclick: () => go({ id: 'new', tab: 'write' }) }, 'New article');
+  if (!list.length) return shell(null, h('div.empty', {}, bigBall(), h('h1', {}, 'No articles yet'), h('p.muted', {}, 'Paste a draft, send private links, and see where people bounce.'), add));
+  shell(null, h('div.row.head', {}, h('h1.grow', {}, 'Articles'), add),
+    h('div.list', {}, list.map((a) => h('button.list-row', { type: 'button', onclick: () => go({ id: a.id, tab: a.opened ? 'results' : 'write' }) },
+      h('span.list-title', {}, a.title || 'Untitled'),
+      h('span.muted', {}, a.readers ? `${a.opened} of ${plural(a.readers, 'reader')} opened it${a.finished ? `, ${a.finished} finished` : ''}` : 'No readers yet'),
+      h('span.muted.list-when', {}, when(a.updated_at))))));
+}
+
+/* ------------------------------------------------------------ one article */
+
+const WORDS = 'amber anchor basil birch canal cedar cobalt coral delta ember fennel garnet harbour indigo jasmine juniper lantern lotus maple marble meadow monsoon neem ochre olive orchid paddy pepper quartz river saffron sandal sesame silver teak thistle tidal tulsi velvet walnut'.split(' ');
+const makePassword = () => {
+  const [a, b, n] = crypto.getRandomValues(new Uint32Array(3));
+  return `${WORDS[a % WORDS.length]}-${WORDS[b % WORDS.length]}-${10 + (n % 90)}`;
+};
+
+async function articlePage({ id, tab = 'write', version }) {
+  const fresh = id === 'new';
+  const article = fresh ? { id: null, password: makePassword(), versions: [{ id: null, number: 1, title: '', standfirst: '', blocks: [], readers: 0 }] } : await api.getArticle(id);
+  if (!article) return go({});
+  const v = article.versions.find((x) => x.id === version) || article.versions[0];
+  const latest = v === article.versions[0];
+  const words = v.blocks.reduce((n, b) => n + wordsIn(b), 0);
+  const ready = words > 0;
+  const to = (t, ver = v.id) => go({ id: article.id || 'new', tab: t, version: ver });
+
+  const crumb = h('span', {}, v.title || 'Untitled');
+  const tabs = h('nav.tabs', { 'aria-label': 'Article' }, [['write', 'Write'], ['preview', 'Preview'], ['readers', 'Readers'], ['results', 'Results']].map(([k, name]) =>
+    h('button', { type: 'button', 'aria-current': k === tab ? 'page' : null, onclick: () => to(k) }, name)),
+  article.versions.length > 1 && h('select.version', { 'aria-label': 'Version', onchange: (e) => to(tab, e.target.value) },
+    article.versions.map((x) => h('option', { value: x.id, selected: x === v }, `Version ${x.number}`))));
+  const page = (...c) => shell(crumb, tabs, ...c);
+
+  if (tab === 'write') {
+    if (!latest || v.readers) return page(h('div.notice', {},
+      h('p', {}, latest ? `Version ${v.number} has readers, so its text is fixed. That keeps the results matched to what they read.` : `This is an earlier version. Version ${article.versions[0].number} is the latest.`),
+      latest ? h('button.btn', { type: 'button', async onclick(e) { e.target.disabled = true; const n = await api.newVersion(article.id); to('write', n); } }, `Edit as version ${v.number + 1}`)
+        : h('button.btn', { type: 'button', onclick: () => to('write', article.versions[0].id) }, 'Go to the latest')),
+    h('article.fixed', {}, articleHead(v), h('div.prose', {}, renderBlocks(v.blocks))));
+    return writeTab({ article, v, page, crumb, fresh });
+  }
+  if (!ready) return page(h('div.empty', {}, h('h1', {}, 'Nothing to show yet'), h('p.muted', {}, 'Paste the article first.'), h('button.btn.primary', { type: 'button', onclick: () => to('write') }, 'Go to Write')));
+  if (tab === 'preview') return previewTab({ v, page });
+  const readers = await api.getResults(v.id);
+  if (tab === 'readers') return readersTab({ article, v, readers, page, again: () => draw({ id: article.id, tab, version: v.id }) });
+  page(readers.length ? resultsView(v, readers) : h('div.empty', {}, h('h1', {}, 'No readers yet'), h('p.muted', {}, 'Add a few readers and send each one their link.'), h('button.btn.primary', { type: 'button', onclick: () => to('readers') }, 'Add readers')));
+}
+
+function writeTab({ article, v, page, crumb }) {
+  const status = h('span.small.muted', { role: 'status' }), count = h('span.small.muted');
+  const title = h('textarea.t-title', { id: 'title', rows: 1, placeholder: 'Title', maxlength: 300, 'aria-label': 'Title', value: v.title });
+  const stand = h('textarea.t-stand', { id: 'standfirst', rows: 1, placeholder: 'Standfirst (optional)', maxlength: 1000, 'aria-label': 'Standfirst', value: v.standfirst });
+  const body = h('div.prose.edit', { contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Article text',
+    'data-empty': 'Paste the article here. Headings, bold, italics, quotes and links come across from Google Docs.' }, renderBlocks(v.blocks));
+
+  const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
+  const read = () => ({ title: title.value.trim(), standfirst: stand.value.trim(), blocks: readBlocks(body).blocks });
+  const tally = () => {
+    const { blocks } = readBlocks(body), n = blocks.reduce((s, b) => s + wordsIn(b), 0), secs = blocks.filter((b) => !isText(b)).length;
+    count.textContent = n ? `${n.toLocaleString()} words, ${plural(secs, 'heading')}` : '';
+    body.classList.toggle('is-empty', !body.textContent.trim());
+  };
+  let timer, busy = null, dirty = false;
+  const save = async () => {
+    clearTimeout(timer);
+    if (busy) await busy;
+    if (!dirty) return;
+    const a = read();
+    if (!v.id && !a.title && !a.blocks.length) return;
+    dirty = false;
+    status.textContent = 'Saving…';
+    busy = (async () => {
+      try {
+        if (v.id) await api.saveVersion(v.id, a);
+        else {
+          article.id = await api.createArticle({ ...a, password: article.password });
+          const made = await api.getArticle(article.id);
+          v.id = made.versions[0].id;
+          if (!config.demo) history.replaceState(null, '', `#/${article.id}/write`);
+        }
+        status.textContent = 'Saved';
+      } catch (e) {
+        dirty = true;
+        status.textContent = e.message === 'version_locked' ? 'Not saved: this version now has readers. Reload to start a new one.' : 'Not saved. Retrying…';
+        if (e.message !== 'version_locked') timer = setTimeout(save, 4000);
+        throw e;
+      } finally { busy = null; }
+    })();
+    await busy.catch(() => {});
+    if (dirty) throw new Error('unsaved');
+  };
+  const changed = () => { dirty = true; tally(); crumb.textContent = title.value.trim() || 'Untitled'; clearTimeout(timer); timer = setTimeout(() => save().catch(() => {}), 900); };
+  leave = save;
+  unsaved = () => (dirty || !!busy) && body.isConnected && !config.demo;
+
+  for (const t of [title, stand]) {
+    t.addEventListener('input', () => { t.value = t.value.replace(/\n/g, ' '); grow(t); changed(); });
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); (t === title ? stand : body).focus(); } });
+  }
+  body.addEventListener('input', changed);
+  body.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const { blocks, images } = readPaste(e.clipboardData);
+    if (!blocks.length) return toast('There was no text to paste.');
+    const empty = !body.textContent.trim();
+    if (empty && !title.value.trim() && blocks.length > 1 && blocks[0].type === 'h') { title.value = blocks.shift().runs[0].t; grow(title); }
+    if (blocks.length === 1 && blocks[0].type === 'p' && !empty) document.execCommand('insertText', false, blocks[0].runs.map((r) => r.t).join(''));
+    else if (empty) body.replaceChildren(...renderBlocks(blocks));
+    else {
+      const box = h('div', {}, renderBlocks(blocks));
+      document.execCommand('insertHTML', false, box.innerHTML);
+    }
+    if (images) toast(`${plural(images, 'image')} left out. Only text comes across.`);
+    changed();
+  });
+  body.addEventListener('drop', (e) => e.preventDefault());
+
+  const cmd = (label, name, ...args) => h('button.tool', { type: 'button', title: name, 'aria-label': name, onmousedown: (e) => e.preventDefault(), onclick: () => { body.focus(); args[0](); changed(); } }, label);
+  const block = (tag) => () => {
+    const at = getSelection().anchorNode, inside = (at?.nodeType === 1 ? at : at?.parentElement)?.closest(tag);
+    document.execCommand('formatBlock', false, inside && body.contains(inside) ? 'p' : tag);
+  };
+  document.execCommand('defaultParagraphSeparator', false, 'p');
+  page(h('div.toolbar', {}, cmd('Heading', 'Heading', block('h2')), cmd('Quote', 'Quote', block('blockquote')),
+    cmd(h('b', {}, 'B'), 'Bold', () => document.execCommand('bold')), cmd(h('i', {}, 'I'), 'Italic', () => document.execCommand('italic')),
+    h('span.grow'), count, status),
+  h('div.editor', {}, title, stand, body),
+  h('div.foot', {}, article.id && h('button.link.danger', { type: 'button', onclick: (e) => confirmDelete(e.target, article) }, 'Delete article')));
+  [title, stand].forEach(grow);
+  tally();
+  if (!v.title && !v.blocks.length) body.focus();
+}
+
+function confirmDelete(btn, article) {
+  btn.replaceWith(h('div.row.wrap', {}, h('span', {}, 'Delete the draft, every link and all results? This can’t be undone.'),
+    h('button.btn.red', { type: 'button', async onclick() { leave = null; try { await api.deleteArticle(article.id); go({}); toast('Article deleted'); } catch { toast('That didn’t delete. Try again.'); } } }, 'Delete'),
+    h('button.btn', { type: 'button', onclick: () => draw({ id: article.id, tab: 'write' }) }, 'Cancel')));
+}
+
+function previewTab({ v, page }) {
+  const small = matchMedia('(max-width: 700px)').matches;
+  let size = 'phone', step = 'article';
+  const frame = h('div.frame'), sizes = h('div.seg', { role: 'group', 'aria-label': 'Screen size' }), steps = h('div.seg', { role: 'group', 'aria-label': 'Screen' });
+  const render = () => {
+    const seg = (el, opts, val, set) => el.replaceChildren(...opts.map(([k, n]) => h('button', { type: 'button', 'aria-pressed': String(k === val), onclick: () => { set(k); render(); } }, n)));
+    seg(sizes, [['phone', 'Phone'], ['desktop', 'Desktop']], size, (k) => { size = k; });
+    seg(steps, [['password', 'Password'], ['article', 'Article']], step, (k) => { step = k; });
+    frame.className = `frame ${small ? 'full' : size}`;
+    const scroller = h('div.scroller', { tabindex: 0 });
+    frame.replaceChildren(scroller);
+    if (step === 'password') scroller.append(passwordScreen({ onOpen: async () => { step = 'article'; render(); } }));
+    else {
+      const s = articleScreen({ article: { ...v, reader: 'a reader', times: {}, ended: null, last_block: null }, scroller, preview: true, stop: async () => true, undo: async () => true });
+      s.classList.add('contained');
+      frame.replaceChildren(s);
+      // In a frame, only the article scrolls; the button and sheet stay put.
+      const place = () => { const art = s.querySelector(':scope > article, :scope > .gate'); if (art && art.parentElement !== scroller) { scroller.replaceChildren(art); s.prepend(scroller); } };
+      place();
+      new MutationObserver(place).observe(s, { childList: true });
+    }
+  };
+  page(h('div.row.wrap.bar-top', {}, !small && sizes, steps, h('span.grow'), h('span.small.muted', {}, 'Nothing you do here is recorded.')), frame);
+  render();
+}
+
+function readersTab({ article, v, readers, page, again }) {
+  const link = (r) => `${location.origin}${location.pathname}?r=${r.token}`;
+  const names = h('input.input', { id: 'names', placeholder: 'Names, separated by commas', autocomplete: 'off', 'aria-label': 'Reader names' });
+  const pw = h('input.input.pw', { id: 'password', value: article.password, maxlength: 100, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'aria-label': 'Password',
+    async onchange(e) {
+      const val = e.target.value.trim();
+      if (val.length < 6) { e.target.value = article.password; return toast('Use at least 6 characters.'); }
+      try { await api.setPassword(article.id, val); article.password = val; toast('Password changed'); } catch { e.target.value = article.password; toast('That didn’t save. Try again.'); }
+    } });
+  const state = new Map(analyse(v, readers).people.map((p) => [p.id, p.state]));
+  const closed = (r) => r.revoked_at || new Date(r.expires_at) < new Date();
+  page(
+    h('section.pair', {}, h('div', {}, h('label', { for: 'password' }, 'Password for every reader'), h('div.row', {}, pw, h('button.btn', { type: 'button', onclick: () => copy(article.password, 'Password copied') }, 'Copy')),
+      h('p.small.muted', {}, 'Send it separately from the link.')),
+    h('form', { async onsubmit(e) {
+      e.preventDefault();
+      const list = names.value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+      if (!list.length) return names.focus();
+      try { await api.addReaders(v.id, list); await again(); document.getElementById('names')?.focus(); } catch { toast('Those readers weren’t added. Try again.'); }
+    } }, h('label', { for: 'names' }, 'Add readers'), h('div.row', {}, names, h('button.btn.primary', { type: 'submit' }, 'Add')),
+    h('p.small.muted', {}, readers.length ? 'Each person gets their own link.' : `Each person gets their own link. Adding the first one fixes the text of version ${v.number}.`))),
+    readers.length > 0 && h('div.list', {}, readers.map((r) => h('div.reader', {},
+      h('span.reader-name', {}, r.name),
+      h('span.muted.reader-state', {}, closed(r) ? (r.revoked_at ? 'Link off' : 'Link expired') : STATE[state.get(r.id)] + (r.last_seen_at ? `, ${when(r.last_seen_at)}` : '')),
+      h('span.reader-acts', {},
+        h('button.link.muted', { type: 'button', async onclick() { try { await api.setReaderActive(r.id, !!closed(r)); await again(); } catch { toast('That didn’t save. Try again.'); } } }, closed(r) ? 'Turn on' : 'Turn off'),
+        !closed(r) && (config.demo ? !['stopped', 'finished'].includes(state.get(r.id)) && h('button.btn', { type: 'button', onclick: () => readerPage(r.id, () => draw({ id: article.id, tab: 'results', version: v.id })) }, 'Open as them')
+          : h('button.btn', { type: 'button', onclick: () => copy(link(r), `${r.name}’s link copied`) }, 'Copy link')))))),
+    readers.length > 0 && h('p.small.muted', {}, 'Links stop working after 14 days.'));
+}
+
+/* ------------------------------------------------------------ start */
+
+function signInPage(email) {
+  app.replaceChildren(h('main.gate.splash', {}, h('div', {}, bigBall(), h('h1', {}, 'Bounce'),
+    h('p.muted', {}, email ? `${email} doesn’t have access yet.` : 'Find out where readers bounce, before you publish.'),
+    h('button.btn.primary.wide', { type: 'button', async onclick(e) { e.target.disabled = true; try { if (email) await api.signOut(); await api.signIn(); } catch { e.target.disabled = false; toast('Google sign-in didn’t open. Try again.'); } } }, email ? 'Use another Google account' : 'Continue with Google'))));
+}
+
+async function boot() {
+  const token = new URLSearchParams(location.search).get('r');
+  if (token && !config.demo) return readerPage(token);
+  try {
+    const email = await api.session();
+    if (!email) return signInPage();
+    me = await api.whoami();
+    if (!me) return signInPage(email);
+    if (location.search && !config.demo) history.replaceState(null, '', location.pathname + location.hash);
+    draw(config.demo ? {} : fromUrl());
+  } catch (e) { app.replaceChildren(h('main.gate', {}, problem(e, boot))); }
+}
+window.addEventListener('popstate', async () => { if (config.demo || new URLSearchParams(location.search).has('r')) return; try { await leave?.(); } catch { /* shown */ } leave = null; draw(fromUrl()); });
+window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) leave?.().catch(() => {}); });
+boot();
