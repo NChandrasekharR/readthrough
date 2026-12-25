@@ -6,11 +6,9 @@ Paste a draft, send each test reader a private link, and see which paragraph los
 
 There's a basketball. It bounces. Tap it and it goes *glub*.
 
-> **Status:** the app and database code work and are tested together. There's no hosted version yet, because the backend host hasn't been picked. The demo runs without one.
-
 ## How it works
 
-**The writer** signs in with Google and gets four tabs per article:
+**The writer** signs in with a username and password and gets four tabs per article:
 
 | Tab | What it does |
 | --- | --- |
@@ -41,50 +39,53 @@ npm install
 npm run demo
 ```
 
-Open http://localhost:8788. It runs on a made-up article with made-up readers and saves nothing.
+Open http://localhost:8788/?demo. It runs on a made-up article with made-up readers and saves nothing. `?demo` works on a deployed site too.
 
 ## Set it up
 
-The site is plain HTML, CSS and JavaScript with no build step. The code is currently wired for Supabase, which handles the database and Google sign-in. The database itself is ordinary Postgres, so another Postgres host works with changes to `site/api.js` and the sign-in check.
+The site is plain HTML, CSS and JavaScript with no build step. One server function on Vercel talks to a Postgres database on [Neon](https://neon.com). Both have free plans that are plenty for this.
 
-1. **Database.** Create a Supabase project and run [`db/migrations/0001_bounce.sql`](db/migrations/0001_bounce.sql) in the SQL editor.
-2. **Editors.** Only people on this list can sign in to write. Use lowercase addresses:
+1. **Database.** Create a Neon project and run [`db/migrations/0001_bounce.sql`](db/migrations/0001_bounce.sql) in its SQL editor. Any Postgres 14 or newer works.
+2. **Hosting.** Import this repo into Vercel. There's nothing to configure. The function runs in Singapore; to change that, edit `regions` in [`vercel.json`](vercel.json) to sit next to your database.
+3. **Connect them.** In Neon, open Integrations and add Vercel. That fills in `DATABASE_URL` for you. Redeploy once afterwards.
+4. **Add a writer.** Run this in Neon's SQL editor:
 
    ```sql
-   insert into app.editors (email) values ('writer@gmail.com');
+   select app.invite('username');
    ```
 
-3. **Google sign-in.**
-   - In Google Cloud, create an OAuth client of type *Web application*.
-   - Add `https://<project-ref>.supabase.co/auth/v1/callback` as an authorised redirect URI.
-   - In Supabase, open Authentication, then the Google provider, and paste in the client ID and secret.
-   - In Supabase's URL configuration, set the site URL to your deployed address.
-4. **Config.** In [`site/config.js`](site/config.js), set `demo` to `false` and fill in the project URL and publishable key.
-5. **Hosting.** Deploy the `site` folder. On Vercel, set the root directory to `site`, with no framework and no build command.
+   Send them `https://your-site/?setup=` followed by the code it returns. They choose their own password. The link works once, for a week.
+
+**Forgotten password?** Run the same `app.invite` line again. The new link resets the password and signs out their other devices.
+
+**Remove a writer:** `delete from app.editors where username = 'username';` Their articles stay.
 
 ## Security
 
-- Tables sit in a schema the API doesn't expose. The browser can only call a fixed set of database functions.
-- Editor functions check two things on every call: the address is on the list, and the person signed in through Google.
-- Reader functions need a link token plus the password. Ten wrong passwords lock that link for 15 minutes. Nothing about the article, including its title, is sent before the password is right.
-- Report links work the same way as reader links. Hidden names and reader links are removed on the server, not just out of sight on the page.
+- The browser never talks to the database. It can only call a fixed list of functions in [`api/rpc.js`](api/rpc.js), and writer functions check the sign-in inside the database every time.
+- Passwords are hashed with scrypt and a random salt. Sign-in lasts 30 days in a cookie that page scripts can't read, and only a hash of it is stored. Eight wrong passwords lock that username for 15 minutes.
+- Reader and report links need the link plus the article password. Ten wrong passwords lock that link for 15 minutes. Nothing about the article, including its title, is sent before the password is right.
+- Hidden names and reader links are removed from shared reports on the server, not just out of sight on the page.
 - Article text is stored as data and drawn as text, so pasted markup can't run.
-- The article password is readable by editors on purpose, so they can share it. Don't reuse a personal one.
+- The article password is readable by writers on purpose, so they can share it. Don't reuse a personal one.
+- All writers see all articles. There are no separate workspaces.
 - A reader can still take a screenshot. No web page can prevent that.
 
-The secret key and the Google client secret never belong in this repo.
+`DATABASE_URL` is a secret. It belongs in Vercel's settings, never in this repo.
 
 ## Layout
 
 ```
-site/            what gets deployed
-  app.js         writer's screens and routing
+public/          the site
+  app.js         writer's screens, sign-in and routing
   reader.js      password page, reading page, time tracking
   results.js     works out where each reader bounced, draws the results
   ball.js        the basketball and its glub
   blocks.js      turns pasted text into paragraphs, and back
-  api.js         calls to Supabase
+  api.js         calls to the server
   demo.js        the same calls, answered from made-up data
+api/rpc.js       the one server function
+lib/             database connection and sign-in
 db/migrations/   the database
 test/            end-to-end test
 ```
@@ -97,8 +98,8 @@ pip install playwright
 npm test
 ```
 
-This needs Postgres and Chrome installed. It starts a throwaway database, then pastes a draft, adds readers, reads on a phone-sized screen, bounces, comes back, finishes, and checks what strangers can't do. It uses a stand-in for Supabase, so it doesn't cover Google sign-in itself.
+This needs Postgres and Chrome installed. It starts a throwaway database and runs the real server function against it. Then it sets up a writer, pastes a draft, adds readers, reads on a phone-sized screen, bounces, comes back, finishes, shares the report, and checks what strangers can't do.
 
 ## Credits
 
-Set in [Geist](https://vercel.com/font), under the SIL Open Font License. `site/vendor-supabase.js` is [supabase-js](https://github.com/supabase/supabase-js), under the MIT licence.
+Set in [Geist](https://vercel.com/font), under the SIL Open Font License.

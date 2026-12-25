@@ -1,7 +1,7 @@
 // Checks how results read for articles with and without headings.
 import assert from 'node:assert/strict';
-import { analyse, headline } from '../site/results.js';
-import { sectionsOf } from '../site/blocks.js';
+import { analyse, headline } from '../public/results.js';
+import { sectionsOf } from '../public/blocks.js';
 const p = (i, n = 60) => ({ id: 'p' + i, type: 'p', runs: [{ t: `Start of paragraph ${i} ` + 'word '.repeat(n) }] });
 const hd = (i, t) => ({ id: 'h' + i, type: 'h', runs: [{ t }] });
 const names = (b) => sectionsOf(b).map((s) => s.name);

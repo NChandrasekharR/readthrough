@@ -103,10 +103,10 @@ function shell(crumb, ...content) {
   app.replaceChildren(...[
     config.demo && demoBar('Demo with a sample article and made-up readers. Nothing is saved.'),
     h('header.top', {}, h('button.brand', { type: 'button', async onclick(e) { glub(1.2, 0.6); hop(e.currentTarget.querySelector('.ball'), 10); await new Promise((ok) => setTimeout(ok, 260)); go({}); } }, ball(20), 'Bounce'), crumb && h('span.crumb', {}, crumb),
-      h('span.grow'), !config.demo && h('button.link.muted', { type: 'button', title: me?.email, async onclick() { await api.signOut(); boot(); } }, 'Sign out')),
+      h('span.grow'), !config.demo && h('button.link.muted', { type: 'button', title: me?.username, async onclick() { await api.signOut(); boot(); } }, 'Sign out')),
     h('main.page', {}, content)].filter(Boolean));
 }
-const problem = (e, again) => h('div.empty', {}, h('p', {}, e.message === 'signed_out' ? 'You’ve been signed out.' : 'That didn’t load. Check your connection and try again.'), h('button.btn', { type: 'button', onclick: again }, 'Try again'));
+const problem = (e, again) => h('div.empty', {}, h('p', {}, e.message === 'signed_out' ? 'You’ve been signed out.' : e.message === 'not_ready' ? 'Bounce isn’t connected to its database yet.' : 'That didn’t load. Check your connection and try again.'), h('button.btn', { type: 'button', onclick: again }, 'Try again'));
 
 async function draw(route) {
   try { await (route.id ? articlePage(route) : listPage()); } catch (e) { shell(null, problem(e, () => (e.message === 'signed_out' ? boot() : draw(route)))); }
@@ -325,22 +325,64 @@ function readersTab({ article, v, readers, page, again }) {
 
 /* ------------------------------------------------------------ start */
 
-function signInPage(email) {
-  app.replaceChildren(h('main.gate.splash', {}, h('div', {}, bigBall(), h('h1', {}, 'Bounce'),
-    h('p.muted', {}, email ? `${email} doesn’t have access yet.` : 'Find out where readers bounce, before you publish.'),
-    h('button.btn.primary.wide', { type: 'button', async onclick(e) { e.target.disabled = true; try { if (email) await api.signOut(); await api.signIn(); } catch { e.target.disabled = false; toast('Google sign-in didn’t open. Try again.'); } } }, email ? 'Use another Google account' : 'Continue with Google'))));
+// A splash with a form in it, for signing in and for choosing a password.
+function accountPage({ title, lead, fields, action, submit, foot }) {
+  const err = h('p.error', { role: 'alert' }), btn = h('button.btn.primary.wide', { type: 'submit' }, action);
+  const said = {
+    wrong_login: "That username and password don't match. Try again.",
+    locked: 'Too many wrong tries. Wait 15 minutes, then try again.',
+    setup_closed: 'This setup link has been used or has expired. Ask for a new one.',
+    password_length: 'Use at least 10 characters.',
+  };
+  app.replaceChildren(h('main.gate.splash', {}, h('form', {
+    async onsubmit(e) {
+      e.preventDefault();
+      btn.disabled = true;
+      err.textContent = '';
+      glub();
+      try {
+        const res = await submit(e.target);
+        if (res?.error) err.textContent = said[res.error] || said.wrong_login;
+        else { history.replaceState(null, '', location.pathname); return boot(); }
+      } catch (x) { err.textContent = x.message === 'not_ready' ? 'Bounce isn’t connected to its database yet.' : "Couldn't reach the server. Check your connection and try again."; }
+      btn.disabled = false;
+    },
+  }, bigBall(), h('h1', {}, title), h('p.muted', {}, lead), fields, err, btn, foot)));
+  app.querySelector('input:not([readonly])')?.focus();
+}
+const plain = { autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', required: true };
+
+function signInPage() {
+  accountPage({
+    title: 'Bounce', lead: 'Find out where readers bounce, before you publish.', action: 'Sign in',
+    fields: [h('label', { for: 'user' }, 'Username'), h('input.input', { id: 'user', name: 'username', autocomplete: 'username', ...plain }),
+      h('label', { for: 'pass' }, 'Password'), h('input.input', { id: 'pass', name: 'password', type: 'password', autocomplete: 'current-password', ...plain })],
+    submit: (f) => api.signIn(f.username.value, f.password.value),
+    foot: h('a.small.muted', { href: '?demo' }, 'Just looking? Try the demo'),
+  });
+}
+
+async function setupPage(code) {
+  const who = await api.setupInfo(code);
+  if (who.error) return app.replaceChildren(h('main.gate.splash', {}, h('div', {}, bigBall(), h('h1', {}, 'This link is out of bounce'), h('p.muted', {}, 'It has been used already, or it’s more than a week old. Ask for a new one.'), h('a.btn', { href: location.pathname }, 'Go to sign in'))));
+  accountPage({
+    title: `Hello, ${who.username}`, lead: 'Choose a password and you’re in. This link only works once.', action: 'Save and sign in',
+    fields: [h('label', { for: 'user' }, 'Username'), h('input.input', { id: 'user', name: 'username', autocomplete: 'username', readonly: true, value: who.username }),
+      h('label', { for: 'pass' }, 'New password'), h('input.input', { id: 'pass', name: 'password', type: 'password', autocomplete: 'new-password', minlength: 10, ...plain }),
+      h('label.check', { for: 'peek' }, h('input', { id: 'peek', type: 'checkbox', onchange: (e) => { document.getElementById('pass').type = e.target.checked ? 'text' : 'password'; } }), 'Show it'),
+      h('p.small.muted', {}, 'At least 10 characters. Don’t reuse one from somewhere else.')],
+    submit: (f) => api.finishSetup(code, f.password.value),
+  });
 }
 
 async function boot() {
   const query = new URLSearchParams(location.search);
-  if (query.get('r') && !config.demo) return readerPage(query.get('r'));
-  if (query.get('s') && !config.demo) return reportPage(query.get('s'));
+  if (!config.demo && query.get('r')) return readerPage(query.get('r'));
+  if (!config.demo && query.get('s')) return reportPage(query.get('s'));
   try {
-    const email = await api.session();
-    if (!email) return signInPage();
+    if (!config.demo && query.get('setup')) return await setupPage(query.get('setup'));
     me = await api.whoami();
-    if (!me) return signInPage(email);
-    if (location.search && !config.demo) history.replaceState(null, '', location.pathname + location.hash);
+    if (!me) return signInPage();
     draw(config.demo ? {} : fromUrl());
   } catch (e) { app.replaceChildren(h('main.gate', {}, problem(e, boot))); }
 }

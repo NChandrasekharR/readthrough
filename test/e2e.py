@@ -1,30 +1,39 @@
-import json, base64, os, sys, time, urllib.request, urllib.error
+import json, os, subprocess, sys, time, urllib.request, urllib.error
 from playwright.sync_api import sync_playwright
 B='http://localhost:8787'
 CHROME=os.environ.get('CHROME') or next((p for p in ['/usr/bin/google-chrome','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] if os.path.exists(p)),None)
 SHOTS=os.path.join(os.path.dirname(os.path.abspath(__file__)),'screenshots'); os.makedirs(SHOTS,exist_ok=True)
 failed=[]
-def b64(o): return base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip('=')
-def jwt(email, prov='google'): return b64({'alg':'none','typ':'JWT'})+'.'+b64({'role':'authenticated','email':email,'sub':'u1','exp':int(time.time())+86400,'app_metadata':{'provider':prov,'providers':[prov]}})+'.x'
-def rpc(fn,args={},tok=None):
-    r=urllib.request.Request(f'{B}/rest/v1/rpc/{fn}',json.dumps(args).encode(),{'content-type':'application/json',**({'authorization':'Bearer '+tok} if tok else {})})
-    try: return 200, json.loads(urllib.request.urlopen(r).read())
+def rpc(fn,args={},tok=None,raw=False):
+    r=urllib.request.Request(f'{B}/api/rpc',json.dumps({'fn':fn,'args':{k[2:]:v for k,v in args.items()}}).encode(),{'content-type':'application/json',**({'cookie':'__Host-bounce='+tok} if tok else {})})
+    try:
+        x=urllib.request.urlopen(r); d=json.loads(x.read()); return (200,d,x.headers.get('set-cookie')) if raw else (200,d)
     except urllib.error.HTTPError as e: return e.code, json.loads(e.read())
+def sql(q): return subprocess.run(os.environ['PSQL'].split()+['-c',q],capture_output=True,text=True,check=True).stdout.strip()
 def ok(n,c,x=''):
     print(('PASS ' if c else 'FAIL ')+n, '' if c else x)
     if not c: failed.append(n)
-W=jwt('writer@gmail.com')
-for n,t in [('no sign-in',None),('stranger',jwt('someone@gmail.com')),('right email but not via Google',jwt('writer@gmail.com','email'))]:
-    c,x=rpc('list_articles',{},t); ok('blocked: '+n, c==403, (c,x))
-ok('case-insensitive email', rpc('whoami',{},jwt('Writer@Gmail.com'))[1]=={'email':'writer@gmail.com','role':'editor'})
+SETUP=os.environ['SETUP']; PW='a long test phrase'
+for n,tk in [('no sign-in',None),('made-up cookie','abc'),('the stored hash used as a cookie','e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')]:
+    c,x=rpc('list_articles',{},tk); ok('blocked: '+n, c==401, (c,x))
+ok('cookie cannot be passed as an argument', rpc('list_articles',{'p_auth':'x'})[0]==401)
+ok('internal functions are not reachable', all(rpc(f,{'p_username':'x','p_version':None})[0]==404 for f in ['invite','results','hash','article_payload','constructor','__proto__']))
+r=urllib.request.Request(B+'/api/rpc',b'{"fn":"whoami"}',{'content-type':'application/json','sec-fetch-site':'cross-site'})
+try: urllib.request.urlopen(r); ok('other sites blocked',False)
+except urllib.error.HTTPError as e: ok('other sites blocked', e.code==403)
+ok('no sign-in before setup', rpc('sign_in',{'p_username':'writer','p_password':''})[1]=={'error':'wrong_login'})
+ok('short password refused', rpc('finish_setup',{'p_code':SETUP,'p_password':'short'})[1]=={'error':'password_length'})
 GDOC='''<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><h1 dir="ltr"><span style="font-size:20pt;font-weight:400;">The test piece</span></h1><p dir="ltr"><span style="font-weight:400;font-style:normal;">First para with </span><span style="font-weight:700;">bold</span><span style="font-weight:400;"> and </span><span style="font-weight:400;font-style:italic;">italic</span><span style="font-weight:400;"> and a </span><a href="https://www.google.com/url?q=https://example.org/a&sa=D"><span>link</span></a><span>. '''+'word '*60+'''</span></p><br><p><span style="font-weight:700">A bold line as heading</span></p><p><span>'''+'second '*90+'''</span></p><p><img src="x"></p><h2><span>Part three</span></h2><ul><li><p><span>one item here</span></p></li><li><p><span>two item here</span></p></li></ul><p><span onclick="x"><script>alert(1)</script>'''+'third '*120+'''<a href="javascript:alert(1)">bad</a></span></p><h2>Part four</h2><p>'''+'fourth '*200+'''</p><p>'''+'fifth '*150+'''</p></b>'''
 with sync_playwright() as p:
     br=p.chromium.launch(executable_path=CHROME)
     errs=[]
     def watch(pg): pg.on('pageerror',lambda e:errs.append(str(e))); pg.on('console',lambda m: errs.append(m.text) if m.type=='error' else None); return pg
     cx=br.new_context(viewport={'width':1200,'height':850})
-    cx.add_init_script("if(!localStorage.__s){localStorage.__s=1;localStorage.setItem('sb-localhost-auth-token',JSON.stringify(%s))}"%json.dumps({'access_token':W,'refresh_token':'r','token_type':'bearer','expires_in':86400,'expires_at':int(time.time())+86400,'user':{'id':'u1','email':'writer@gmail.com'}}))
-    pg=watch(cx.new_page()); pg.goto(B+'/'); pg.get_by_text('No articles yet').wait_for()
+    pg=watch(cx.new_page()); pg.goto(B+'/?setup='+SETUP); pg.get_by_text('Hello, writer').wait_for(); pg.screenshot(path=os.path.join(SHOTS,'setup.png')); pg.fill('#pass',PW); pg.get_by_role('button',name='Save and sign in').click(); pg.get_by_text('No articles yet').wait_for()
+    ok('setup link signs in and leaves the address bar', 'setup' not in pg.url); ck=[c for c in cx.cookies() if c['name']=='__Host-bounce'][0]; ok('cookie is locked down', ck['httpOnly'] and ck['secure'] and ck['sameSite']=='Strict')
+    ok('setup link works once', rpc('setup_info',{'p_code':SETUP})[1]=={'error':'setup_closed'} and rpc('finish_setup',{'p_code':SETUP,'p_password':PW})[1]=={'error':'setup_closed'})
+    ok('nothing readable stored', PW not in sql('select * from app.editors') and ck['value'] not in sql('select * from app.logins'))
+    c,d,sc=rpc('sign_in',{'p_username':' Writer ','p_password':PW},raw=True); W=sc.split(';')[0].split('=',1)[1]; ok('sign in with username and password', d=={'username':'writer'} and rpc('whoami',{},W)[1]=={'username':'writer'})
     pg.get_by_role('button',name='New article').click()
     pg.wait_for_selector('.edit')
     pg.evaluate("""h=>{const e=document.querySelector('.edit');e.focus();const d=new DataTransfer();d.setData('text/html',h);d.setData('text/plain','x');e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))}""",GDOC)
@@ -70,7 +79,7 @@ with sync_playwright() as p:
     pg.get_by_role('button',name='Results').click(); pg.wait_for_selector('.grid')
     ok('no report until shared', rpc('get_report_link',{'p_version':v['id']},W)[1] is None)
     pg.get_by_role('button',name='Share report').click(); pg.get_by_role('button',name='Copy link').wait_for(); sh=rpc('get_report_link',{'p_version':v['id']},W)[1]
-    ok('strangers cannot make a report link', rpc('set_report_link',{'p_version':v['id'],'p_on':True,'p_names':True})[0]==403)
+    ok('strangers cannot make a report link', rpc('set_report_link',{'p_version':v['id'],'p_on':True,'p_names':True})[0]==401)
     ok('report needs the password', rpc('open_report',{'p_token':sh['token'],'p_password':'no'})[1]=={'error':'wrong_password'})
     rep=json.dumps(rpc('open_report',{'p_token':sh['token'],'p_password':'neem-river-42'})[1]); ok('report hides names and reader links', 'Reader 1' in rep and 'Meera' not in rep and 'Joseph' not in rep and tok not in rep and tok2 not in rep and '"token"' not in rep)
     q=watch(br.new_context(**p.devices['iPhone 13']).new_page()); q.goto(B+'/?s='+sh['token']); q.fill('#pw','neem-river-42'); q.get_by_role('button',name='Open the report').click(); q.wait_for_selector('.grid'); ok('report opens on a phone, read-only', q.locator('.tabs, .share').count()==0 and 'Good ending' in q.inner_text('.said')); q.screenshot(path=os.path.join(SHOTS,'report_phone.png'))
@@ -80,7 +89,11 @@ with sync_playwright() as p:
     pg.get_by_role('button',name='Write').click(); pg.get_by_role('button',name='Edit as version 2').click(); pg.wait_for_selector('.edit'); ok('version 2 editable', pg.locator('.version option').count()==2)
     ok('ids carry into version 2', [b['id'] for b in rpc('get_article',{'p_article':aid},W)[1]['versions'][0]['blocks']]==n)
     pg.get_by_role('button',name='Delete article').click(); pg.get_by_role('button',name='Delete',exact=True).click(); pg.get_by_text('No articles yet').wait_for(); ok('delete', rpc('list_articles',{},W)[1]==[])
-    s=watch(br.new_context().new_page()); s.goto(B+'/'); s.get_by_role('button',name='Continue with Google').wait_for(); s.screenshot(path=os.path.join(SHOTS,'signin.png')); ok('sign-in page',True)
-    errs=[e for e in errs if '403' not in e]; ok('no browser errors', not errs, errs)
+    pg.get_by_role('button',name='Sign out').click(); pg.get_by_label('Username').wait_for(); pg.screenshot(path=os.path.join(SHOTS,'signin.png')); ok('sign out ends that login', len(cx.cookies())==0 and rpc('whoami',{},ck['value'])[1] is None and rpc('whoami',{},W)[1] is not None)
+    pg.fill('#user','writer'); pg.fill('#pass','nope nope nope'); pg.get_by_role('button',name='Sign in').click(); pg.get_by_text("don't match").wait_for(); pg.fill('#pass',PW); pg.get_by_role('button',name='Sign in').click(); pg.get_by_text('No articles yet').wait_for(); ok('sign in on the page',True)
+    x=[rpc('sign_in',{'p_username':'writer','p_password':'no'})[1]['error'] for _ in range(9)]; ok('sign-in locks after eight wrong tries', x[:8]==['wrong_login']*8 and x[8]=='locked' and rpc('sign_in',{'p_username':'writer','p_password':PW})[1]=={'error':'locked'}, x); ok('unknown user gets the same answer', rpc('sign_in',{'p_username':'ghost','p_password':'no'})[1]=={'error':'wrong_login'})
+    new=sql("select app.invite('writer')"); c,d,sc=rpc('finish_setup',{'p_code':new,'p_password':PW+' two'},raw=True); ok('a new setup link resets the password and signs out other devices', d=={'username':'writer'} and rpc('whoami',{},W)[1] is None and rpc('sign_in',{'p_username':'writer','p_password':PW})[1]=={'error':'wrong_login'})
+    sql("update app.logins set expires_at = now() - interval '1 minute'"); ok('sign-in runs out', rpc('list_articles',{},sc.split(';')[0].split('=',1)[1])[0]==401)
+    errs=[e for e in errs if '401' not in e]; ok('no browser errors', not errs, errs)
     br.close()
 sys.exit(1 if failed else 0)

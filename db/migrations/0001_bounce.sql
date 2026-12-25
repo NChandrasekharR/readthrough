@@ -1,14 +1,26 @@
--- Bounce: private article links with paragraph-level drop-off.
--- Tables live in a schema the API does not expose. Everything goes through the functions below.
+-- Bounce: private article links with paragraph-level drop-off. Plain Postgres 14 or newer.
+-- Only the server (api/rpc.js) talks to this database. Every writer function checks a sign-in first.
 
-create schema if not exists app;
-revoke all on schema app from public, anon, authenticated;
+create schema app;
 
 create table app.editors (
-  email     text primary key check (email = lower(email)),
-  role      text not null default 'editor' check (role in ('owner', 'editor')),
-  added_at  timestamptz not null default now()
+  username         text primary key check (username ~ '^[a-z0-9._-]{2,40}$'),
+  password_hash    text,
+  setup_hash       text unique,
+  setup_expires_at timestamptz,
+  failed_attempts  int not null default 0,
+  locked_until     timestamptz,
+  created_at       timestamptz not null default now()
 );
+
+-- One row per signed-in device. Only a hash of the cookie is kept.
+create table app.logins (
+  token_hash text primary key,
+  username   text not null references app.editors on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '30 days'
+);
+create index on app.logins (username);
 
 create table app.articles (
   id         uuid primary key default gen_random_uuid(),
@@ -80,43 +92,39 @@ create table app.reports (
   locked_until    timestamptz
 );
 
-alter table app.editors    enable row level security;
-alter table app.articles   enable row level security;
-alter table app.versions   enable row level security;
-alter table app.readers    enable row level security;
-alter table app.sessions   enable row level security;
-alter table app.block_time enable row level security;
-alter table app.stops      enable row level security;
-alter table app.reports    enable row level security;
+-- ---------------------------------------------------------------- writers
 
--- ---------------------------------------------------------------- editors
+create function app.hash(p text) returns text
+language sql immutable strict as $$ select encode(sha256(convert_to(p, 'UTF8')), 'hex') $$;
 
--- An editor is someone on the allow-list who signed in through Google.
-create function app.editor_email() returns text
-language sql stable security definer set search_path = '' as $$
-  select e.email from app.editors e
-  where e.email = lower(auth.jwt() ->> 'email')
-    and coalesce((auth.jwt() -> 'app_metadata' -> 'providers') ? 'google', false)
-$$;
-
-create function app.require_editor() returns text
-language plpgsql stable security definer set search_path = '' as $$
-declare v text := app.editor_email();
+-- Makes a one-time setup link code, for a new writer or a forgotten password. It works for a week.
+create function app.invite(p_username text) returns text
+language plpgsql as $$
+declare v text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
 begin
-  if v is null then raise exception 'not_allowed' using errcode = '42501'; end if;
+  insert into app.editors (username, setup_hash, setup_expires_at)
+  values (lower(btrim(p_username)), app.hash(v), now() + interval '7 days')
+  on conflict (username) do update set setup_hash = excluded.setup_hash, setup_expires_at = excluded.setup_expires_at;
   return v;
 end $$;
 
-create function public.whoami() returns jsonb
-language sql stable security definer set search_path = '' as $$
-  select to_jsonb(x) from (
-    select e.email, e.role from app.editors e where e.email = app.editor_email()) x
+create function app.whoami(p_auth text) returns jsonb
+language sql stable as $$
+  select jsonb_build_object('username', username) from app.logins where token_hash = app.hash(p_auth) and expires_at > now()
 $$;
 
-create function public.list_articles() returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+create function app.require_editor(p_auth text) returns text
+language plpgsql stable as $$
+declare v text := app.whoami(p_auth) ->> 'username';
 begin
-  perform app.require_editor();
+  if v is null then raise exception 'signed_out'; end if;
+  return v;
+end $$;
+
+create function app.list_articles(p_auth text) returns jsonb
+language plpgsql stable as $$
+begin
+  perform app.require_editor(p_auth);
   return coalesce((
     select jsonb_agg(to_jsonb(x) order by x.updated_at desc) from (
       select a.id, a.updated_at, v.title, v.number as version, r.readers, r.opened, r.finished, r.stopped
@@ -135,10 +143,10 @@ begin
     ) x), '[]'::jsonb);
 end $$;
 
-create function public.get_article(p_article uuid) returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+create function app.get_article(p_auth text, p_article uuid) returns jsonb
+language plpgsql stable as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   return (
     select jsonb_build_object('id', a.id, 'password', a.password, 'versions', (
       select jsonb_agg(jsonb_build_object(
@@ -150,9 +158,9 @@ begin
     from app.articles a where a.id = p_article);
 end $$;
 
-create function public.create_article(p_title text, p_standfirst text, p_blocks jsonb, p_password text) returns uuid
-language plpgsql security definer set search_path = '' as $$
-declare v_id uuid; v_who text := app.require_editor();
+create function app.create_article(p_auth text, p_title text, p_standfirst text, p_blocks jsonb, p_password text) returns uuid
+language plpgsql as $$
+declare v_id uuid; v_who text := app.require_editor(p_auth);
 begin
   insert into app.articles (password, created_by) values (p_password, v_who) returning id into v_id;
   insert into app.versions (article_id, number, title, standfirst, blocks)
@@ -161,11 +169,11 @@ begin
 end $$;
 
 -- Text is fixed once a version has readers, so results always match what people read.
-create function public.save_version(p_version uuid, p_title text, p_standfirst text, p_blocks jsonb) returns void
-language plpgsql security definer set search_path = '' as $$
+create function app.save_version(p_auth text, p_version uuid, p_title text, p_standfirst text, p_blocks jsonb) returns void
+language plpgsql as $$
 declare v_article uuid;
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   select article_id into v_article from app.versions where id = p_version for update;
   if v_article is null then raise exception 'not_found'; end if;
   if exists (select 1 from app.readers where version_id = p_version) then raise exception 'version_locked'; end if;
@@ -174,11 +182,11 @@ begin
   update app.articles set updated_at = now() where id = v_article;
 end $$;
 
-create function public.new_version(p_article uuid) returns uuid
-language plpgsql security definer set search_path = '' as $$
+create function app.new_version(p_auth text, p_article uuid) returns uuid
+language plpgsql as $$
 declare v_id uuid;
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   perform 1 from app.articles where id = p_article for update;
   insert into app.versions (article_id, number, title, standfirst, blocks)
   select article_id, number + 1, title, standfirst, blocks
@@ -188,27 +196,27 @@ begin
   return v_id;
 end $$;
 
-create function public.set_password(p_article uuid, p_password text) returns void
-language plpgsql security definer set search_path = '' as $$
+create function app.set_password(p_auth text, p_article uuid, p_password text) returns void
+language plpgsql as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   update app.articles set password = p_password where id = p_article;
 end $$;
 
-create function public.add_readers(p_version uuid, p_names text[]) returns void
-language plpgsql security definer set search_path = '' as $$
+create function app.add_readers(p_auth text, p_version uuid, p_names text[]) returns void
+language plpgsql as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   perform 1 from app.versions where id = p_version for update;
   insert into app.readers (version_id, name)
   select p_version, left(btrim(n), 80) from unnest(p_names[1:50]) n where btrim(n) <> '';
 end $$;
 
 -- Turning a link back on also gives it a fresh two weeks.
-create function public.set_reader_active(p_reader uuid, p_active boolean) returns void
-language plpgsql security definer set search_path = '' as $$
+create function app.set_reader_active(p_auth text, p_reader uuid, p_active boolean) returns void
+language plpgsql as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   update app.readers set
     revoked_at = case when p_active then null else now() end,
     expires_at = case when p_active then now() + interval '14 days' else expires_at end,
@@ -216,15 +224,15 @@ begin
   where id = p_reader;
 end $$;
 
-create function public.delete_article(p_article uuid) returns void
-language plpgsql security definer set search_path = '' as $$
+create function app.delete_article(p_auth text, p_article uuid) returns void
+language plpgsql as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   delete from app.articles where id = p_article;
 end $$;
 
 create function app.results(p_version uuid) returns jsonb
-language sql stable security definer set search_path = '' as $$
+language sql stable as $$
   select coalesce((
     select jsonb_agg(jsonb_build_object(
       'id', r.id, 'name', r.name, 'token', r.token, 'created_at', r.created_at,
@@ -244,38 +252,38 @@ language sql stable security definer set search_path = '' as $$
     from app.readers r where r.version_id = p_version), '[]'::jsonb)
 $$;
 
-create function public.get_results(p_version uuid) returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+create function app.get_results(p_auth text, p_version uuid) returns jsonb
+language plpgsql stable as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   return app.results(p_version);
 end $$;
 
-create function public.get_report_link(p_version uuid) returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+create function app.get_report_link(p_auth text, p_version uuid) returns jsonb
+language plpgsql stable as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   return (select jsonb_build_object('token', token, 'show_names', show_names) from app.reports where version_id = p_version);
 end $$;
 
 -- Turning a link off deletes it, so turning it on again always makes a new address.
-create function public.set_report_link(p_version uuid, p_on boolean, p_names boolean) returns jsonb
-language plpgsql security definer set search_path = '' as $$
+create function app.set_report_link(p_auth text, p_version uuid, p_on boolean, p_names boolean) returns jsonb
+language plpgsql as $$
 begin
-  perform app.require_editor();
+  perform app.require_editor(p_auth);
   if p_on then
     insert into app.reports (version_id, show_names) values (p_version, coalesce(p_names, false))
     on conflict (version_id) do update set show_names = excluded.show_names;
   else
     delete from app.reports where version_id = p_version;
   end if;
-  return public.get_report_link(p_version);
+  return app.get_report_link(p_auth, p_version);
 end $$;
 
 -- ---------------------------------------------------------------- readers
 
 create function app.article_payload(p_reader uuid, p_session uuid) returns jsonb
-language sql stable security definer set search_path = '' as $$
+language sql stable as $$
   select jsonb_build_object(
     'session', p_session, 'reader', r.name, 'title', v.title, 'standfirst', v.standfirst, 'blocks', v.blocks,
     'times', (select coalesce(jsonb_object_agg(block_id, ms), '{}') from app.block_time where session_id = p_session),
@@ -288,8 +296,8 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 -- Same answer for a bad link and a revoked one. Ten wrong passwords locks that link for 15 minutes.
-create function public.open_article(p_token text, p_password text, p_device text) returns jsonb
-language plpgsql security definer set search_path = '' as $$
+create function app.open_article(p_token text, p_password text, p_device text) returns jsonb
+language plpgsql as $$
 declare r app.readers; v_password text; v_session uuid;
 begin
   select * into r from app.readers where token = p_token for update;
@@ -314,8 +322,8 @@ begin
 end $$;
 
 -- Someone the writer shared the report with. Reader links never leave the server, and neither do hidden names.
-create function public.open_report(p_token text, p_password text) returns jsonb
-language plpgsql security definer set search_path = '' as $$
+create function app.open_report(p_token text, p_password text) returns jsonb
+language plpgsql as $$
 declare s app.reports; v_password text;
 begin
   select * into s from app.reports where token = p_token for update;
@@ -340,13 +348,13 @@ begin
 end $$;
 
 create function app.live_reader(p_session uuid) returns uuid
-language sql stable security definer set search_path = '' as $$
+language sql stable as $$
   select r.id from app.sessions s join app.readers r on r.id = s.reader_id
   where s.id = p_session and r.revoked_at is null and r.expires_at > now()
 $$;
 
-create function public.resume_article(p_session uuid) returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+create function app.resume_article(p_session uuid) returns jsonb
+language plpgsql stable as $$
 declare v_reader uuid := app.live_reader(p_session);
 begin
   if v_reader is null then return jsonb_build_object('error', 'link_closed'); end if;
@@ -354,8 +362,8 @@ begin
 end $$;
 
 -- Totals are cumulative per visit, so a repeated or late request can't double count.
-create function public.record_reading(p_session uuid, p_totals jsonb) returns boolean
-language plpgsql security definer set search_path = '' as $$
+create function app.record_reading(p_session uuid, p_totals jsonb) returns boolean
+language plpgsql as $$
 declare v_reader uuid := app.live_reader(p_session);
 begin
   if v_reader is null or jsonb_typeof(p_totals) <> 'object' then return false; end if;
@@ -369,8 +377,8 @@ begin
   return true;
 end $$;
 
-create function public.record_stop(p_session uuid, p_kind text, p_block text, p_comment text) returns boolean
-language plpgsql security definer set search_path = '' as $$
+create function app.record_stop(p_session uuid, p_kind text, p_block text, p_comment text) returns boolean
+language plpgsql as $$
 declare v_reader uuid := app.live_reader(p_session);
 begin
   if v_reader is null then return false; end if;
@@ -381,33 +389,11 @@ begin
   return true;
 end $$;
 
-create function public.undo_stop(p_session uuid) returns boolean
-language plpgsql security definer set search_path = '' as $$
+create function app.undo_stop(p_session uuid) returns boolean
+language plpgsql as $$
 declare v_reader uuid := app.live_reader(p_session);
 begin
   if v_reader is null then return false; end if;
   update app.stops set resumed_at = now() where reader_id = v_reader and resumed_at is null;
   return true;
-end $$;
-
--- ---------------------------------------------------------------- who may call what
-
-revoke execute on all functions in schema app from public, anon, authenticated;
-do $$
-declare f record;
-begin
-  for f in
-    select p.oid::regprocedure as sig, p.proname from pg_proc p
-    where p.pronamespace = 'public'::regnamespace and p.proname in (
-      'whoami','list_articles','get_article','create_article','save_version','new_version','set_password',
-      'add_readers','set_reader_active','delete_article','get_results','get_report_link','set_report_link',
-      'open_article','open_report','resume_article','record_reading','record_stop','undo_stop')
-  loop
-    execute format('revoke execute on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('open_article','open_report','resume_article','record_reading','record_stop','undo_stop') then
-      execute format('grant execute on function %s to anon, authenticated', f.sig);
-    else
-      execute format('grant execute on function %s to authenticated', f.sig);
-    end if;
-  end loop;
 end $$;

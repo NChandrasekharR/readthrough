@@ -70,9 +70,8 @@ const payload = (r) => {
 
 export const demo = {
   demo: true,
-  session: async () => 'demo',
-  signIn: async () => {}, signOut: async () => {},
-  whoami: async () => ({ email: 'you@example.com', role: 'owner' }),
+  signOut: async () => {},
+  whoami: async () => ({ username: 'you' }),
   listArticles: async () => articles.map((a) => {
     const v = a.versions[0], rs = readers.filter((r) => a.versions.some((x) => x.id === r.versionId));
     return { id: a.id, title: v.title, version: v.number, updated_at: a.updated_at, readers: rs.length, opened: rs.filter((r) => r.visits).length,
