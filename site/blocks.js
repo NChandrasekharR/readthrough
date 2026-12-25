@@ -112,7 +112,8 @@ export function renderBlocks(blocks) {
   return out;
 }
 
-// Sections come from the headings. Without headings, split into roughly equal parts.
+// Sections come from the headings. Without headings, split into roughly equal parts,
+// named by paragraph number and shown with their opening words.
 export function sectionsOf(blocks) {
   const text = blocks.filter(isText);
   const secs = [];
@@ -121,8 +122,8 @@ export function sectionsOf(blocks) {
     else { if (!secs.length) secs.push({ name: 'Opening', blocks: [] }); secs[secs.length - 1].blocks.push(b); }
   }
   const real = secs.filter((s) => s.blocks.length);
-  if (real.length > 1 || text.length < 4) return real;
-  const total = text.reduce((n, b) => n + wordsIn(b), 0), parts = Math.min(6, Math.floor(text.length / 2));
+  if (real.length > 1 || !text.length) return real;
+  const total = text.reduce((n, b) => n + wordsIn(b), 0), parts = text.length < 6 ? text.length : Math.min(6, Math.floor(text.length / 2));
   const cut = [];
   let run = 0;
   text.forEach((b) => {
@@ -133,6 +134,6 @@ export function sectionsOf(blocks) {
   let n = 1;
   return cut.filter(Boolean).map((s) => {
     const from = n, to = (n += s.blocks.length) - 1;
-    return { ...s, name: from === to ? `Paragraph ${from}` : `Paragraphs ${from} to ${to}` };
+    return { ...s, name: from === to ? `Paragraph ${from}` : `Paragraphs ${from} to ${to}`, lead: textOf(s.blocks[0]).split(' ').slice(0, 5).join(' ') + '…' };
   });
 }

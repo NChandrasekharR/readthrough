@@ -27,6 +27,7 @@ Adding the first reader fixes that version's text, so the results always match w
 
 ## Reading the results
 
+- Sections come from the article's headings. Without headings, the article is split into up to six roughly equal parts, shown by paragraph number and opening words. The headline ignores those cuts and looks for the paragraphs where people actually cluster.
 - **Read** means a paragraph got at least 40% of the time it takes at 240 words a minute. Anything quicker counts as **skimmed**.
 - Time is shared between the paragraphs on screen, by how many of their words are visible. It pauses when the tab is hidden, or when nobody has scrolled or touched for longer than the visible text could take to read.
 - **Bounced** means they pressed the button. **Slipped away** means they went quiet for an hour without saying so, and their position is accurate to about one screen.

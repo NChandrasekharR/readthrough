@@ -34,7 +34,24 @@ export function analyse(version, readers, now = Date.now()) {
     s.lost = gone.filter((p) => p.end >= s.from && p.end <= s.to);
     s.left = settled.length - gone.filter((p) => p.end <= s.to).length;
   }
-  return { text, sections, people, settled, gone, worst: sections.reduce((a, b) => (b.lost.length > (a?.lost.length || 0) ? b : a), null) };
+  return { text, sections, people, settled, gone, focus: findFocus(sections, gone, text.length) };
+}
+
+// Where most of the bouncing happened: a titled section if one holds at least half of it,
+// otherwise the tightest short run of paragraphs that does. Null when it's genuinely spread out.
+function findFocus(sections, gone, total) {
+  const enough = (n) => n >= 2 && n * 2 >= gone.length;
+  const top = sections.filter((s) => !s.lead).reduce((a, b) => (b.lost.length > (a?.lost.length || 0) ? b : a), null);
+  if (top && enough(top.lost.length)) return { count: top.lost.length, from: top.from, to: top.to, where: `in “${top.name}”` };
+  const span = Math.min(5, Math.max(3, Math.ceil(total * 0.2)));
+  let best = null;
+  for (const { end: from } of gone) {
+    const hits = gone.filter((p) => p.end >= from && p.end < from + span).map((p) => p.end);
+    const to = Math.max(...hits);
+    if (!best || hits.length > best.count || (hits.length === best.count && to - from < best.to - best.from)) best = { count: hits.length, from, to };
+  }
+  if (!best || !enough(best.count) || total <= span) return null;
+  return { ...best, where: best.from === best.to ? `in paragraph ${best.from + 1}` : `between paragraphs ${best.from + 1} and ${best.to + 1}` };
 }
 
 export function headline(d) {
@@ -43,8 +60,8 @@ export function headline(d) {
   if (!opened) return 'No one has opened it yet';
   if (!n) return `${plural(opened, 'reader')} still reading`;
   if (!d.gone.length) return n === 1 ? 'The first reader made it to the end' : `All ${n} readers made it to the end`;
-  const top = d.worst.lost.length;
-  if (top >= 2 && top * 2 >= d.gone.length) return `${top} of ${n} readers bounced in “${d.worst.name}”`;
+  if (d.focus) return `${d.focus.count} of ${n} readers bounced ${d.focus.where}`;
+  if (d.gone.length === 1) return `1 of ${n} readers bounced`.replace('1 of 1 readers', 'The first reader');
   return `${d.gone.length} of ${n} readers bounced, all over the place`;
 }
 
@@ -66,8 +83,8 @@ export function resultsView(version, readers) {
 
   if (n) root.append(
     h('h2', {}, 'Still reading at the end of each section'),
-    h('div.bars', { role: 'list' }, d.sections.map((s) => h('div.bar' + (s === d.worst && s.lost.length > 1 ? '.worst' : ''), { role: 'listitem' },
-      h('div.bar-name', {}, s.name),
+    h('div.bars', { role: 'list' }, d.sections.map((s) => h('div.bar' + (d.focus && s.lost.some((p) => p.end >= d.focus.from && p.end <= d.focus.to) ? '.worst' : ''), { role: 'listitem' },
+      h('div.bar-name', {}, s.name, s.lead && h('small', {}, s.lead)),
       h('div.bar-track', { 'aria-hidden': 'true' },
         h('i.kept', { style: { width: `${(s.left / n) * 100}%` } }),
         h('i.lost', { style: { width: `${(s.lost.length / n) * 100}%` } })),
@@ -89,7 +106,7 @@ export function resultsView(version, readers) {
         const on = row.getAttribute('aria-expanded') !== 'true';
         row.setAttribute('aria-expanded', on);
       } },
-      h('div.g-text', {}, textOf(b)),
+      h('div.g-text', {}, h('span.g-n', {}, String(i + 1)), textOf(b)),
       h('div.g-cells', {}, cols.map((p) => {
         const ended = p.end === i && (p.state === 'stopped' || p.state === 'left');
         const label = `${p.name}: ${ended ? (p.state === 'stopped' ? 'bounced here' : 'slipped away here') : LEVEL[p.levels[i]].toLowerCase()}`;

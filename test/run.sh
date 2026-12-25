@@ -14,6 +14,7 @@ SQL="psql -h /tmp -p $PORT -U postgres -v ON_ERROR_STOP=1 -q"
 $SQL -f test/supabase-shim.sql
 for f in db/migrations/*.sql; do $SQL -f "$f"; done
 $SQL -c "insert into app.editors (email) values ('writer@gmail.com')"
+node test/results.mjs
 node test/server.mjs $WEB & SERVER=$!
 sleep 1
 python3 test/e2e.py

@@ -185,6 +185,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .results h2 { margin: 48px 0 16px; }
 .bars { display: grid; gap: 14px; }
 .bar { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr) 132px; gap: 16px; align-items: center; }
+.bar-name small { display: block; font-size: 13px; font-weight: 400; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar-track { display: flex; gap: 2px; height: 20px; }
 .bar-track i { border-radius: 2px; }
 .kept { background: var(--kept); }
@@ -209,6 +210,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .tip { color: var(--ink-2); margin: 8px 0 16px; }
 .g-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--n) * 40px)); gap: 20px; width: 100%; align-items: center; padding: 2px 0; }
 .g-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink-2); }
+.g-n { display: inline-block; min-width: 24px; font-variant-numeric: tabular-nums; }
 .g-row:hover .g-text { color: var(--ink); }
 .g-row[aria-expanded=true] { align-items: start; padding: 8px 0; }
 .g-row[aria-expanded=true] .g-text { white-space: normal; color: var(--ink); font-size: 14px; }
