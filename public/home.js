@@ -1,6 +1,7 @@
 // The landing page. It measures its own reader with the same code real articles use, and keeps the result in this tab.
 import { h, icon } from './dom.js';
 import { ball, bounceAway, glub, hop, sound } from './ball.js';
+import { court, swish } from './court.js';
 import { Tracker } from './reader.js';
 import { analyse, resultsView } from './results.js';
 import { live } from './api.js';
@@ -29,70 +30,7 @@ const small = ball(20);
 $('brand').prepend(small);
 $('brand').onclick = () => { glub(1.2, 0.6); hop(small, 10); };
 
-/* ------------------------------------------------------------ follow the bouncing ball */
-
-const line = $('line');
-const size = () => (innerWidth < 700 ? 26 : 38);
-const up = h('span'), hopper = h('button.hopper', { type: 'button', 'aria-label': 'Bounce the ball along the headline' }, up);
-let moves = [];
-
-// The top middle of every word, so the ball can land on it.
-function landings() {
-  const text = line.firstChild, box = line.getBoundingClientRect(), s = size(), px = parseFloat(getComputedStyle(line).fontSize);
-  return [...text.data.matchAll(/\S+/g)].map((m) => {
-    const r = document.createRange();
-    r.setStart(text, m.index);
-    r.setEnd(text, m.index + m[0].length);
-    const b = r.getBoundingClientRect();
-    return { x: b.left - box.left + Math.min(b.width / 2, px * 1.6) - s / 2, y: b.top - box.top + px * 0.27 - s };
-  });
-}
-function rest() {
-  moves.forEach((a) => a.cancel());
-  moves = [];
-  const [p] = landings();
-  up.replaceChildren(ball(size()));
-  hopper.style.setProperty('transform', `translate(${p.x}px, ${p.y}px)`);
-}
-// Hops from word to word, falls off the end, then drops back in at the start.
-async function sing(loud) {
-  rest();
-  if (calm || !hopper.animate) return loud && glub();
-  const at = landings(), s = size(), step = 330, width = document.documentElement.clientWidth - line.getBoundingClientRect().left;
-  const stops = [...at, { x: Math.max(width + s, at.at(-1).x + 200), y: at.at(-1).y + 90 }];
-  const time = step * (stops.length - 1), across = [], hops = [];
-  stops.forEach((p, i) => {
-    const t = i / (stops.length - 1), next = stops[i + 1];
-    across.push({ offset: t, transform: `translateX(${p.x}px)` });
-    hops.push({ offset: t, transform: `translateY(${p.y}px) scale(1.16, .82) rotate(${i * 110}deg)`, easing: 'cubic-bezier(.2, .7, .4, 1)' });
-    if (next) hops.push({ offset: t + 0.46 / (stops.length - 1), transform: `translateY(${Math.min(p.y, next.y) - s * 0.95}px) scale(.97, 1.04) rotate(${i * 110 + 55}deg)`, easing: 'cubic-bezier(.6, 0, .8, .4)' });
-    if (loud && next) glub(0.9 + i * 0.09, 0.8, (i * step) / 1000);
-  });
-  hopper.style.setProperty('transform', 'none');
-  const run = [hopper.animate(across, { duration: time, fill: 'forwards' }), up.animate(hops, { duration: time, fill: 'forwards' })];
-  moves = run;
-  try { await run[0].finished; } catch { return; }
-  await new Promise((ok) => setTimeout(ok, 500));
-  if (moves !== run) return;
-  rest();
-  if (loud) glub(1, 0.6, 0.3);
-  const fall = -(line.getBoundingClientRect().top + at[0].y + s + 20);
-  moves = [up.animate([
-    { transform: `translateY(${fall}px)`, easing: 'cubic-bezier(.5, 0, .9, .5)' },
-    { offset: 0.5, transform: 'translateY(0) scale(1.18, .8)', easing: 'cubic-bezier(.2, .7, .4, 1)' },
-    { offset: 0.68, transform: `translateY(${-s * 0.6}px)`, easing: 'cubic-bezier(.6, 0, .8, .4)' },
-    { offset: 0.86, transform: 'translateY(0) scale(1.08, .92)' },
-    { transform: 'translateY(0)' },
-  ], { duration: 640 })];
-}
-document.fonts.ready.then(() => {
-  line.append(hopper);
-  rest();
-  hopper.onclick = () => sing(true);
-  if (!calm && scrollY < 80) setTimeout(() => sing(false), 500);
-  let wide = innerWidth;
-  addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; rest(); } });
-});
+document.fonts.ready.then(() => court({ hero: $('hero'), line: $('line'), root: $('arena') }));
 
 /* ------------------------------------------------------------ reading this page */
 
@@ -102,7 +40,7 @@ const blocks = parts.map((e) => ({ id: e.dataset.id, type: e.tagName === 'H2' ? 
 const texts = blocks.filter((b) => b.type === 'p');
 const words = (b) => b.runs[0].t.split(/\s+/).length;
 // What to call a paragraph: its bold opening if it has one, or its first few words.
-const nameOf = (b) => { const bold = lines.querySelector(`[data-id=${b.id}] b`); return bold ? bold.textContent.replace(/^\d\. |\.$/g, '') : b.runs[0].t.split(' ').slice(0, 4).join(' ') + '…'; };
+const nameOf = (b) => { const bold = lines.querySelector(`[data-id=${b.id}] b`); return bold ? bold.textContent.replace(/^\d\. |\.$/g, '') : b.runs[0].t.split(' ').slice(0, 4).join(' ').replace(/[.,]$/, '') + '…'; };
 
 // [name, last paragraph, first one they skim, how it ended, what they said]
 const made = [
@@ -119,16 +57,9 @@ const made = [
   stops: how === 'quiet' ? [] : [{ kind: how, block: texts[end].id, comment, resumed: false }],
 }));
 const you = { id: 'you', name: 'You', visits: 1, last_seen_at: 0, times: {}, stops: [] };
-const people = analyse({ blocks }, made).people;
 
-// One cell per reader beside every paragraph.
-const mine = [];
-lines.querySelector('.first').append(h('div.cols.names', { 'aria-hidden': 'true' }, made.map((p) => h('span', {}, p.name)), h('span.me', {}, 'You')));
-for (const e of parts) {
-  const i = texts.findIndex((t) => t.id === e.dataset.id);
-  const cells = i < 0 ? h('div') : h('div.cols', { 'aria-hidden': 'true' }, people.map((p) => h(`i.l${p.levels[i]}${p.end !== i || p.state === 'finished' ? '' : p.state === 'stopped' ? '.stop' : '.quiet'}`)), (mine[i] = h('i.me.l0')));
-  e.parentElement.append(cells);
-}
+// A line down the side of the text that fills in as each paragraph gets read.
+const mine = texts.map((b) => { const e = parts.find((p) => p.dataset.id === b.id), c = h('i.me.l0', { 'aria-hidden': 'true' }); e.append(c); return c; });
 
 const tracker = new Tracker({
   blocks, els: new Map(parts.map((e) => [e.dataset.id, e])), box: () => ({ top: 0, bottom: innerHeight }), totals: {}, send: async () => {},
@@ -205,27 +136,6 @@ watch.observe($('verdict'));
 
 /* ------------------------------------------------------------ the waitlist */
 
-function hoop() {
-  const svg = (body) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('width', 120); s.setAttribute('height', 150); s.setAttribute('aria-hidden', 'true');
-    for (const [cls, d] of body) { const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('class', cls); p.setAttribute('d', d); s.append(p); } return s; };
-  const b = h('span.drop', {}, ball(52)), box = h('div.hoop', {}, svg([['rim', 'M12 62a48 13 0 0 1 96 0']]), b,
-    svg([['net', 'M14 66 34 118 M34 72 46 124 M60 75v50 M86 72 74 124 M106 66 86 118 M34 72 28 100 M34 72 60 104 M60 75 40 108 M60 75 80 108 M86 72 60 104 M86 72 92 100'], ['rim', 'M12 62a48 13 0 0 0 96 0']]));
-  const end = 'translate(34px, 98px)';
-  b.style.setProperty('transform', end);
-  if (!calm && b.animate) {
-    b.animate([
-      { transform: 'translate(150px, 40px)', easing: 'cubic-bezier(.2, .6, .5, 1)' },
-      { offset: 0.42, transform: 'translate(80px, -76px) rotate(-120deg)', easing: 'cubic-bezier(.5, 0, .9, .5)' },
-      { offset: 0.66, transform: 'translate(34px, 30px) rotate(-200deg)' },
-      { offset: 0.86, transform: 'translate(34px, 98px) scale(1.12, .86) rotate(-240deg)', easing: 'ease-out' },
-      { transform: end + ' rotate(-240deg)' },
-    ], { duration: 1050, fill: 'forwards' });
-  }
-  glub(1.4, 0.8, calm ? 0 : 0.68);
-  glub(1, 0.5, calm ? 0.2 : 0.9);
-  return box;
-}
-
 $('join').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target, err = $('join-error'), send = f.querySelector('[type=submit]');
@@ -236,7 +146,7 @@ $('join').onsubmit = async (e) => {
     const r = await live.joinWaitlist(f.email.value, f.writes.value, f.website.value);
     if (r.joined) {
       const said = h('h2', { tabindex: -1 }, 'You’re on the list');
-      f.replaceWith(h('div.done', {}, hoop(), said, h('p.muted', {}, 'You’ll get an email when there’s room.')));
+      f.replaceWith(h('div.done', {}, swish(), said, h('p.muted', {}, 'You’ll get an email when there’s room.')));
       return said.focus({ preventScroll: true });
     }
     err.textContent = r.error === 'email' ? 'That doesn’t look like an email address. Check it and try again.' : 'A lot of people are joining from your network. Try again in an hour.';

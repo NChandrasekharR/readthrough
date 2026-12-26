@@ -23,7 +23,7 @@ There's a basketball. It bounces. Tap it and it goes *glub*.
 
 Adding the first reader fixes that version's text, so the results always match what people read. Editing after that starts version 2, which needs new readers.
 
-**Everyone else** who opens the main address gets a landing page with a waitlist. It measures its own visitor with the same code real articles use, shows them where they bounced, and sends none of that anywhere. Signed-in writers go straight to their articles, and a device that has signed in before goes to the sign-in screen. Reader, report and setup links skip the landing page. It's always at `/home`.
+**Everyone else** who opens the main address gets a landing page with a waitlist. You can throw a ball through its hoop: each one is a made-up reader who runs down a sample draft and leaves where they gave up. The page also measures its own visitor with the same code real articles use, shows them where they bounced, and sends none of that anywhere. Signed-in writers go straight to their articles, and a device that has signed in before goes to the sign-in screen. Reader, report and setup links skip the landing page. It's always at `/home`.
 
 ## Reading the results
 
@@ -85,6 +85,7 @@ The site is plain HTML, CSS and JavaScript with no build step. One server functi
 ```
 public/          the site
   home.html      the landing page, with home.css and home.js
+  court.js       its playable hoop: ball, net and made-up readers
   app.html       everything else: writers, readers and reports
   app.js         writer's screens, sign-in and routing
   reader.js      password page, reading page, time tracking
